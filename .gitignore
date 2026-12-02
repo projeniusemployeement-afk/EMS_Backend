@@ -1,0 +1,17 @@
+node_modules/
+dist/
+build/
+coverage/
+storage/
+.npm-cache/
+.vite/
+.env
+.env.*
+!.env.example
+*.log
+npm-debug.log*
+*.tmp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

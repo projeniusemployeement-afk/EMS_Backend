@@ -1,0 +1,22 @@
+import { Router } from "express";
+import { changeOwnPassword, createAccount, getOwnProfilePhoto, listAccounts, ownProfile, previewAccountIdentity, removeOwnProfilePhoto, resetAccountPassword, updateAccount, updateAccountPermissions, updateAccountStatus, updateOwnProfile, updateOwnProfilePhoto } from "./users.controller.js";
+import multer from "multer";
+import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
+
+const router = Router();
+router.use(requireAuth);
+router.get("/me", ownProfile);
+const profilePhotoUpload = (request, response, next) => multer({ storage: multer.memoryStorage(), limits: { fileSize: request.app.locals.maxPhotoSizeBytes, files: 1 } }).single("photo")(request, response, next);
+router.get("/me/photo", requireRoles("staff", "admin", "super_admin"), (request, response, next) => getOwnProfilePhoto(request.app.locals.photoStorage)(request, response, next));
+router.put("/me/photo", requireRoles("staff", "admin", "super_admin"), profilePhotoUpload, (request, response, next) => updateOwnProfilePhoto(request.app.locals.photoStorage)(request, response, next));
+router.delete("/me/photo", requireRoles("staff", "admin", "super_admin"), (request, response, next) => removeOwnProfilePhoto(request.app.locals.photoStorage)(request, response, next));
+router.patch("/me", updateOwnProfile);
+router.put("/me/password", requireRoles("super_admin"), changeOwnPassword);
+router.get("/accounts", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? listAccounts(request, response, next) : requirePermission("user-access")(request, response, () => listAccounts(request, response, next)));
+router.post("/accounts/identity-preview", requireRoles("admin", "super_admin"), previewAccountIdentity);
+router.post("/accounts", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? createAccount(request, response, next) : requirePermission("user-access")(request, response, () => createAccount(request, response, next)));
+router.patch("/accounts/:id", requireRoles("admin", "super_admin"), updateAccount);
+router.patch("/accounts/:id/status", requireRoles("super_admin"), updateAccountStatus);
+router.patch("/accounts/:id/permissions", requireRoles("super_admin"), updateAccountPermissions);
+router.put("/accounts/:id/password", requireRoles("super_admin"), resetAccountPassword);
+export default router;
