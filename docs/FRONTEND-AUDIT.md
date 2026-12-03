@@ -30,7 +30,7 @@ Admin app state uses `admin-portal-*` localStorage keys for selected demo accoun
 | `/profile` | Locally stored name/id and optional metadata | Read-only presentation; current login profile has no verified directory attributes. |
 | `/support` | Name, email, topic, message form | Client-side validation only; no persistence or send service. |
 
-Staff uses `staff-portal-*` localStorage keys for employee, attendance, leave requests, and theme. `src/portalData.js` normalizes attendance, merges same-day legacy duplicates, computes time-derived status and monthly penalty, and prevents repeated local check-in/checkout. Staff's routing is History API based. Browser geolocation and camera capture do not prove identity or liveness; image bytes must be uploaded to bounded object storage, not a MongoDB document.
+Staff uses `staff-portal-*` localStorage keys for employee, attendance, leave requests, and theme. `src/portalData.js` normalizes attendance, merges same-day legacy duplicates, computes time-derived status and monthly penalty, and prevents repeated local check-in/checkout. Staff's routing is History API based. Browser geolocation and camera capture do not prove identity or liveness; image bytes are uploaded to the backend's private MongoDB GridFS bucket.
 
 ## Shared data model and API integration
 
@@ -55,7 +55,7 @@ Common controls include request validation, pagination, duplicate-key mapping, c
 - No schedule model exists. Missing check-ins must not be treated as absence. Add absent/schedule calculations only after a work calendar and exception model are agreed.
 - Existing Admin and Staff browser data are separate, mutable demos with inconsistent field shapes (`checkIn/checkOut` vs `checkin/checkout`). No automatic destructive cleanup or migration is safe. Preserve current browser data and provide an explicit, validated import path only after confirming which dataset is authoritative and how employee IDs map.
 - Existing admin demo users are not credentials. First Super Admin and all real users must be bootstrapped/created with backend hashes; no demo password is promoted.
-- Existing camera flow requires photo and GPS locally. Production needs configured object storage, retention policy, consent/notice, size/type limits, and a decision on whether GPS is required for all staff or only selected work modes. Liveness cannot be guaranteed by the browser alone.
+- Existing camera flow requires photo and GPS locally. Production needs an Atlas GridFS retention/backup policy, consent/notice, size/type limits, and a decision on whether GPS is required for all staff or only selected work modes. Liveness cannot be guaranteed by the browser alone.
 - Staff notifications are connected, support is local validation only, Admin settings email toggles have no mail service, and Admin profile is local-only. Backend integration can make records durable but cannot deliver email/support workflows without external services.
 - Session cookie deployment needs frontends/backend to share a suitable site or an explicitly configured HTTPS cross-site cookie plus CSRF protection. Localhost uses configured Vite origins. Production domains and timezone remain deployment choices.
 - No Atlas URI, cloud file storage, SMTP/support destination, or production origins were supplied. Keep placeholders and implement/test database-independent logic; do not claim connectivity, upload, mail delivery, or credential delivery.

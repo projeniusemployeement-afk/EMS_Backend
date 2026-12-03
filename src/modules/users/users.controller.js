@@ -8,8 +8,8 @@ import { changePermissions, changeUserStatus, createUser, publicUser, reserveAcc
 import { writeAudit } from "../audit-logs/auditLogs.service.js";
 import { validateAccountBody, validatePasswordResetBody } from "./users.validation.js";
 import { notifyAdmins } from "../notifications/adminNotifications.service.js";
-import { randomUUID } from "node:crypto";
 import { optimizeAttendancePhoto } from "../attendance/photoProcessor.js";
+import { persistPhotoRecord } from "../attendance/photoStorage.js";
 import bcrypt from "bcryptjs";
 
 function escapeRegex(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
@@ -157,21 +157,28 @@ export const getOwnProfilePhoto = storage => asyncHandler(async (request, respon
   if (!request.user.profilePhotoStorageKey) throw new HttpError(404, "PROFILE_PHOTO_NOT_FOUND", "No profile photo has been uploaded.");
   let image;
   try { image = await storage.get(request.user.profilePhotoStorageKey); }
-  catch { throw new HttpError(503, "PROFILE_PHOTO_UNAVAILABLE", "The profile photo is temporarily unavailable."); }
+  catch (error) {
+    if (error?.code === "PHOTO_NOT_FOUND") throw new HttpError(404, "PROFILE_PHOTO_NOT_FOUND", "The stored profile photo is unavailable.");
+    throw new HttpError(503, "PROFILE_PHOTO_UNAVAILABLE", "The profile photo is temporarily unavailable.");
+  }
   response.set({ "Content-Type": "image/webp", "Content-Length": String(image.length), "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=profile-photo.webp" }).send(image);
 });
 
 export const updateOwnProfilePhoto = storage => asyncHandler(async (request, response) => {
   if (!request.file?.buffer) throw new HttpError(400, "PHOTO_REQUIRED", "Choose an image file to upload.");
   const photo = await optimizeAttendancePhoto(request.file.buffer);
-  const key = `${request.user._id}/profile/${randomUUID()}.webp`;
-  try { await storage.put(key, photo.buffer, photo.contentType); }
+  let photoFileId;
+  try { photoFileId = await storage.put(photo.buffer, photo.contentType); }
   catch { throw new HttpError(503, "PHOTO_STORAGE_UNAVAILABLE", "Profile photo storage is temporarily unavailable."); }
-  const user = await User.findById(request.user._id);
-  const previousKey = user.profilePhotoStorageKey;
-  user.profilePhotoStorageKey = key;
-  try { await user.save(); }
-  catch (error) { await storage.delete(key).catch(() => {}); throw error; }
+  let previousKey;
+  const user = await persistPhotoRecord(storage, photoFileId, async () => {
+    const storedUser = await User.findById(request.user._id);
+    if (!storedUser) throw new HttpError(404, "USER_NOT_FOUND", "The user account could not be found.");
+    previousKey = storedUser.profilePhotoStorageKey;
+    storedUser.profilePhotoStorageKey = photoFileId;
+    await storedUser.save();
+    return storedUser;
+  });
   if (previousKey) await storage.delete(previousKey).catch(() => {});
   response.json({ data: { photoUrl: "/api/users/me/photo", updatedAt: user.updatedAt } });
 });

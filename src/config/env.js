@@ -19,23 +19,13 @@ export function loadConfig(env = process.env, { requireSecrets = true } = {}) {
   if (sameSite === "none" && nodeEnv === "production" && env.COOKIE_SECURE !== "true") throw new Error("COOKIE_SAME_SITE=none requires COOKIE_SECURE=true in production.");
   const maxPhotoSizeMb = Number(env.MAX_PHOTO_SIZE_MB || 8);
   if (!Number.isInteger(maxPhotoSizeMb) || maxPhotoSizeMb < 1 || maxPhotoSizeMb > 20) throw new Error("MAX_PHOTO_SIZE_MB must be an integer from 1 to 20.");
-  const photoStorageProvider = env.PHOTO_STORAGE_PROVIDER || (nodeEnv === "production" ? "s3" : "local");
-  if (!["local", "s3"].includes(photoStorageProvider)) throw new Error("PHOTO_STORAGE_PROVIDER must be local or s3.");
-  if (nodeEnv === "production" && photoStorageProvider !== "s3") throw new Error("Production attendance photos require persistent S3-compatible storage; PHOTO_STORAGE_PROVIDER=local is not allowed.");
   const reverseGeocoderUrl = env.REVERSE_GEOCODER_URL || "https://nominatim.openstreetmap.org/reverse";
   try {
     const geocoderProtocol = new URL(reverseGeocoderUrl).protocol;
     if (geocoderProtocol !== "https:" && !(nodeEnv !== "production" && geocoderProtocol === "http:")) throw new Error();
   } catch { throw new Error("REVERSE_GEOCODER_URL must be HTTPS in production and a valid HTTP(S) URL elsewhere."); }
   const reverseGeocoderUserAgent = env.REVERSE_GEOCODER_USER_AGENT || "ProJeniusStaffPortal/1.0";
-  const config = { nodeEnv, port, origins, timeZone, sameSite, secureCookie: nodeEnv === "production" || env.COOKIE_SECURE === "true", reverseGeocoderUrl, reverseGeocoderUserAgent, photoStorageProvider, photoStorageDir: env.PHOTO_STORAGE_DIR || "./storage/photos", photoBucket: env.PHOTO_STORAGE_BUCKET || "", photoEndpoint: env.PHOTO_STORAGE_ENDPOINT || "", photoRegion: env.PHOTO_STORAGE_REGION || "auto", photoAccessKeyId: env.PHOTO_STORAGE_ACCESS_KEY_ID || "", photoSecretAccessKey: env.PHOTO_STORAGE_SECRET_ACCESS_KEY || "", maxPhotoSizeBytes: maxPhotoSizeMb * 1024 * 1024 };
-  if (photoStorageProvider === "s3") {
-    config.photoBucket = required("PHOTO_STORAGE_BUCKET", config.photoBucket);
-    config.photoEndpoint = required("PHOTO_STORAGE_ENDPOINT", config.photoEndpoint);
-    try { if (new URL(config.photoEndpoint).protocol !== "https:") throw new Error(); } catch { throw new Error("PHOTO_STORAGE_ENDPOINT must be an HTTPS S3-compatible endpoint."); }
-    config.photoAccessKeyId = required("PHOTO_STORAGE_ACCESS_KEY_ID", config.photoAccessKeyId);
-    config.photoSecretAccessKey = required("PHOTO_STORAGE_SECRET_ACCESS_KEY", config.photoSecretAccessKey);
-  }
+  const config = { nodeEnv, port, origins, timeZone, sameSite, secureCookie: nodeEnv === "production" || env.COOKIE_SECURE === "true", reverseGeocoderUrl, reverseGeocoderUserAgent, maxPhotoSizeBytes: maxPhotoSizeMb * 1024 * 1024 };
   if (requireSecrets) {
     config.mongoUri = required("MONGODB_URI", env.MONGODB_URI);
     config.sessionSecret = required("SESSION_SECRET", env.SESSION_SECRET);

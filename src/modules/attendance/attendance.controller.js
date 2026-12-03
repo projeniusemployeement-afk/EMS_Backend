@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import path from "node:path";
 import mongoose from "mongoose";
 import Attendance from "./attendance.model.js";
@@ -12,6 +11,7 @@ import { pagination } from "../../shared/utils/pagination.js";
 import { writeAudit } from "../audit-logs/auditLogs.service.js";
 import { validateAttendanceRange, validateLocationPayload } from "./attendance.validation.js";
 import { optimizeAttendancePhoto } from "./photoProcessor.js";
+import { persistPhotoRecord } from "./photoStorage.js";
 import { reverseGeocodeLocation } from "./reverseGeocoder.js";
 import { notifyAdmins } from "../notifications/adminNotifications.service.js";
 import LeaveRequest from "../leaves/leaves.model.js";
@@ -247,23 +247,23 @@ export const checkIn = (photoStorage, timeZone, geocoderConfig = {}) => asyncHan
   if (!policy.checkInOpen) {
     throw new HttpError(409, "CHECK_IN_CLOSED", "Check-in is closed for today. Your attendance has been marked absent.");
   }
-  const key = `${request.user._id}/${parts.date}/${randomUUID()}.webp`;
+  let photoFileId;
   try {
-    await photoStorage.put(key, photo.buffer, photo.contentType);
+    photoFileId = await photoStorage.put(photo.buffer, photo.contentType);
   } catch {
     throw new HttpError(503, "PHOTO_STORAGE_UNAVAILABLE", "Attendance photo storage is temporarily unavailable. No check-in was recorded; please retry later.");
   }
-  let recordCreated = false;
   try {
-    const attendanceData = { checkInAt: now, checkInTime: parts.time, checkOutAt: null, checkOutTime: "", status: attendanceStatusFromSeconds(parts.seconds), photoStorageKey: key, photoMimeType: photo.contentType, photoSizeBytes: photo.sizeBytes, photoWidth: photo.width, photoHeight: photo.height, photoUploadedAt: now, location, absenceReason: "" };
-    const existingAbsence = await Attendance.findOneAndUpdate({ employeeId: request.user._id, workDate: parts.date, status: "Absent" }, { $set: attendanceData }, { new: true, runValidators: true, setDefaultsOnInsert: false });
-    const record = existingAbsence || await Attendance.create({ employeeId: request.user._id, workDate: parts.date, ...attendanceData });
-    recordCreated = true;
+    const record = await persistPhotoRecord(photoStorage, photoFileId, async () => {
+      const attendanceData = { checkInAt: now, checkInTime: parts.time, checkOutAt: null, checkOutTime: "", status: attendanceStatusFromSeconds(parts.seconds), photoStorageKey: photoFileId, photoMimeType: photo.contentType, photoSizeBytes: photo.sizeBytes, photoWidth: photo.width, photoHeight: photo.height, photoUploadedAt: now, location, absenceReason: "" };
+      const existingAbsence = await Attendance.findOneAndUpdate({ employeeId: request.user._id, workDate: parts.date, status: "Absent" }, { $set: attendanceData }, { new: true, runValidators: true, setDefaultsOnInsert: false });
+      const savedRecord = existingAbsence || await Attendance.create({ employeeId: request.user._id, workDate: parts.date, ...attendanceData });
+      return savedRecord;
+    });
     await writeAudit(request.user._id, "attendance.check_in", "Attendance", record._id, { workDate: parts.date });
     if (record.status === "Delayed") await notifyAdmins({ kind: "attendance", title: "Delayed Check-in", body: `${request.user.name} had a delayed check-in on ${parts.date}.`, relatedEntityId: record._id, relatedEntityType: "Attendance", actionUrl: "/attendance", dedupeKey: `attendance:${record._id}:delayed` });
     response.status(201).json({ data: (await attendanceDto([record]))[0] });
   } catch (error) {
-    if (!recordCreated) await photoStorage.delete(key).catch(() => {});
     if (error?.code === 11000) throw new HttpError(409, "ALREADY_CHECKED_IN", "A check-in already exists for today.");
     throw error;
   }
@@ -279,7 +279,7 @@ export const getAttendancePhoto = photoStorage => asyncHandler(async (request, r
   try {
     image = await photoStorage.get(record.photoStorageKey);
   } catch (error) {
-    if (["NoSuchKey", "NotFound", "ENOENT"].includes(error?.name) || error?.$metadata?.httpStatusCode === 404) throw new HttpError(404, "PHOTO_NOT_FOUND", "The stored attendance photo is unavailable.");
+    if (["NoSuchKey", "NotFound", "ENOENT", "FileNotFound"].includes(error?.name) || error?.code === "PHOTO_NOT_FOUND" || error?.$metadata?.httpStatusCode === 404) throw new HttpError(404, "PHOTO_NOT_FOUND", "The stored attendance photo is unavailable.");
     throw new HttpError(503, "PHOTO_STORAGE_UNAVAILABLE", "The attendance photo is temporarily unavailable.");
   }
   const extension = path.extname(record.photoStorageKey).toLowerCase();

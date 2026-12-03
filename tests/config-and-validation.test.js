@@ -15,18 +15,16 @@ test("config accepts blank Mongo credentials only in non-secret validation mode"
   assert.equal(config.reverseGeocoderUrl, "https://nominatim.openstreetmap.org/reverse");
 });
 
-test("production requires valid S3-compatible attendance photo storage configuration", () => {
-  assert.throws(() => loadConfig({ NODE_ENV: "production" }, { requireSecrets: false }), /PHOTO_STORAGE_BUCKET/);
-  assert.throws(() => loadConfig({ NODE_ENV: "production", PHOTO_STORAGE_PROVIDER: "local" }, { requireSecrets: false }), /not allowed/);
-  const config = loadConfig({ NODE_ENV: "production", PHOTO_STORAGE_BUCKET: "private-photos", PHOTO_STORAGE_ENDPOINT: "https://example.r2.cloudflarestorage.com", PHOTO_STORAGE_REGION: "auto", PHOTO_STORAGE_ACCESS_KEY_ID: "access", PHOTO_STORAGE_SECRET_ACCESS_KEY: "secret" }, { requireSecrets: false });
-  assert.equal(config.photoStorageProvider, "s3");
-  assert.equal(config.photoBucket, "private-photos");
-  assert.throws(() => loadConfig({ PHOTO_STORAGE_PROVIDER: "s3", PHOTO_STORAGE_BUCKET: "private-photos", PHOTO_STORAGE_ENDPOINT: "http://example.test", PHOTO_STORAGE_ACCESS_KEY_ID: "access", PHOTO_STORAGE_SECRET_ACCESS_KEY: "secret" }, { requireSecrets: false }), /HTTPS/);
+test("production photo storage uses MongoDB without S3 or bucket environment settings", () => {
+  const config = loadConfig({ NODE_ENV: "production" }, { requireSecrets: false });
+  assert.equal("photoStorageProvider" in config, false);
+  assert.equal("photoBucket" in config, false);
+  assert.doesNotThrow(() => loadConfig({ NODE_ENV: "production", PHOTO_STORAGE_BUCKET: "ignored", PHOTO_STORAGE_ACCESS_KEY_ID: "ignored" }, { requireSecrets: false }));
 });
 
 test("production reverse geocoder endpoint must use HTTPS", () => {
   assert.throws(() => loadConfig({ NODE_ENV: "production", REVERSE_GEOCODER_URL: "http://geocoder.example/reverse" }, { requireSecrets: false }), /HTTPS in production/);
-  assert.doesNotThrow(() => loadConfig({ NODE_ENV: "production", REVERSE_GEOCODER_URL: "https://geocoder.example/reverse", PHOTO_STORAGE_BUCKET: "private", PHOTO_STORAGE_ENDPOINT: "https://storage.example.test", PHOTO_STORAGE_ACCESS_KEY_ID: "access", PHOTO_STORAGE_SECRET_ACCESS_KEY: "secret" }, { requireSecrets: false }));
+  assert.doesNotThrow(() => loadConfig({ NODE_ENV: "production", REVERSE_GEOCODER_URL: "https://geocoder.example/reverse" }, { requireSecrets: false }));
 });
 
 test("server startup rejects missing secrets and short session keys", () => {

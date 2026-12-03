@@ -13,6 +13,9 @@ export const getEmployeeProfilePhoto = storage => asyncHandler(async (request, r
   if (!user?.profilePhotoStorageKey) throw new HttpError(404, "PROFILE_PHOTO_NOT_FOUND", "This employee has not uploaded a profile photo.");
   let image;
   try { image = await storage.get(user.profilePhotoStorageKey); }
-  catch { throw new HttpError(503, "PROFILE_PHOTO_UNAVAILABLE", "The employee profile photo is temporarily unavailable."); }
+  catch (error) {
+    if (error?.code === "PHOTO_NOT_FOUND") throw new HttpError(404, "PROFILE_PHOTO_NOT_FOUND", "The stored employee profile photo is unavailable.");
+    throw new HttpError(503, "PROFILE_PHOTO_UNAVAILABLE", "The employee profile photo is temporarily unavailable.");
+  }
   response.set({ "Content-Type": "image/webp", "Content-Length": String(image.length), "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Disposition": "inline; filename=employee-profile.webp" }).send(image);
 });
