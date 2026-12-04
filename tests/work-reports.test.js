@@ -18,6 +18,20 @@ test("daily update messages are trimmed and required", () => {
   assert.throws(() => validateDailyUpdate({ message: 42 }), error => error.code === "INVALID_MESSAGE");
 });
 
+test("legacy morning and evening duplicate guards are recognized by the strict report schema", () => {
+  const base = { employeeId: new mongoose.Types.ObjectId(), workDate: "2026-11-30" };
+  const filters = [
+    { ...base, morningSubmittedAt: null, morningUpdate: { $in: ["", null] }, mainObjective: { $in: ["", null] }, planSubmittedAt: null },
+    { ...base, eveningSubmittedAt: null, eveningUpdate: { $in: ["", null] }, "report.workCompleted": { $in: ["", null] }, "report.submissions.0": { $exists: false }, submittedAt: null }
+  ];
+
+  for (const filter of filters) {
+    const query = DailyWorkReport.findOneAndUpdate(filter, { $set: { morningUpdate: "Test" } }, { upsert: true });
+    assert.doesNotThrow(() => query.cast(DailyWorkReport));
+  }
+  assert.throws(() => new DailyWorkReport({ unknownField: "still rejected" }), error => error.name === "StrictModeError");
+});
+
 test("work suggestions are trimmed, required, bounded, and reject client-supplied identity", () => {
   assert.deepEqual(validateWorkSuggestion({ message: "  Prioritize the registration flow.  " }), { message: "Prioritize the registration flow." });
   assert.throws(() => validateWorkSuggestion({ message: " " }), error => error.code === "MESSAGE_REQUIRED");
@@ -132,6 +146,28 @@ test("a second morning submission cannot overwrite the first report value", asyn
   assert.equal(first.morningUpdate, "Original submission");
   await assert.rejects(submitMorningUpdate(user, { message: "Replacement attempt" }, "Asia/Kolkata", dependencies), error => error.code === "DAILY_UPDATE_ALREADY_SUBMITTED");
   assert.equal(stored.morningUpdate, "Original submission");
+});
+
+test("a legacy morning submission remains protected from a new morning update", async () => {
+  const user = { _id: new mongoose.Types.ObjectId() };
+  const employee = { employeeId: "EMP-78", name: "Legacy Test", department: "Operations" };
+  let submittedFilter;
+  const dependencies = {
+    now: new Date("2026-11-30T04:00:00Z"),
+    SettingsUserModel: { findOne: () => ({ select() { return this; }, lean: async () => ({ preferences: { morningUpdateEnabled: true, morningUpdateStartTime: "09:00", morningUpdateEndTime: "10:00" } }) }) },
+    EmployeeModel: { findOne: () => ({ select() { return this; }, lean: async () => employee }) },
+    ReportModel: { findOneAndUpdate: (filter) => ({ lean: async () => {
+      submittedFilter = filter;
+      const duplicate = new Error("The unique staff/date record already exists");
+      duplicate.code = 11000;
+      throw duplicate;
+    } }) },
+    audit: async () => {}
+  };
+
+  await assert.rejects(submitMorningUpdate(user, { message: "Replacement attempt" }, "Asia/Kolkata", dependencies), error => error.code === "DAILY_UPDATE_ALREADY_SUBMITTED");
+  assert.deepEqual(submittedFilter.mainObjective, { $in: ["", null] });
+  assert.equal(submittedFilter.planSubmittedAt, null);
 });
 
 test("admin suggestions append to the selected staff date and notify the verified staff account", async () => {

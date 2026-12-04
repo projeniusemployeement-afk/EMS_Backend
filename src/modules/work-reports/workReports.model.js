@@ -8,6 +8,16 @@ const WorkSuggestionSchema = new mongoose.Schema({
   readAt: { type: Date, default: null }
 }, { _id: true, strict: "throw" });
 
+const LegacySubmissionSchema = new mongoose.Schema({
+  workCompleted: { type: String },
+  submittedAt: { type: Date }
+}, { _id: false, strict: "throw" });
+
+const LegacyReportSchema = new mongoose.Schema({
+  workCompleted: { type: String },
+  submissions: { type: [LegacySubmissionSchema], default: undefined }
+}, { _id: false, strict: "throw" });
+
 const DailyWorkReportSchema = new mongoose.Schema({
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   workDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
@@ -15,6 +25,11 @@ const DailyWorkReportSchema = new mongoose.Schema({
   morningSubmittedAt: { type: Date, default: null },
   eveningUpdate: { type: String, trim: true, maxlength: 5000, default: "" },
   eveningSubmittedAt: { type: Date, default: null },
+  // Retain the fields used to recognize submissions written by the legacy report model.
+  mainObjective: { type: String, trim: true, maxlength: 5000 },
+  planSubmittedAt: { type: Date },
+  report: { type: LegacyReportSchema },
+  submittedAt: { type: Date },
   suggestions: { type: [WorkSuggestionSchema], default: [] }
 }, { timestamps: true, strict: "throw", collection: "daily_work_reports" });
 

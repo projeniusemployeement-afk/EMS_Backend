@@ -42,6 +42,28 @@ test("daily update APIs require an authenticated session before exposing staff o
   assert.equal(admin.status, 401);
 }));
 
+test("morning and evening submission routes are registered behind CSRF and authentication", async t => withServer(t, async base => {
+  const csrfResponse = await fetch(`${base}/auth/csrf`, { headers: { "X-Portal": "staff" } });
+  assert.equal(csrfResponse.status, 200);
+  const { data } = await csrfResponse.json();
+  const cookie = csrfResponse.headers.get("set-cookie")?.split(";")[0];
+
+  for (const period of ["morning", "evening"]) {
+    const response = await fetch(`${base}/work-reports/mine/${period}`, {
+      method: "PUT",
+      headers: {
+        "X-Portal": "staff",
+        "X-CSRF-Token": data.csrfToken,
+        Cookie: cookie,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ message: `A ${period} message` })
+    });
+    assert.equal(response.status, 401, `${period} route should reach its authentication guard`);
+    assert.equal((await response.json()).error.code, "AUTH_REQUIRED");
+  }
+}));
+
 test("sending work suggestions requires a valid Admin session and CSRF token", async t => withServer(t, async base => {
   const csrfResponse = await fetch(`${base}/auth/csrf`, { headers: { "X-Portal": "admin" } });
   const { data } = await csrfResponse.json();
