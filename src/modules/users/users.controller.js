@@ -42,10 +42,13 @@ export const updateEmployee = asyncHandler(async (request, response) => {
   if ("designation" in body) employee.designation = text(body.designation, "designation", { max: 120 });
   if ("status" in body) employee.status = enumField(body.status, "status", ["Active", "On leave", "Inactive"]);
   if ("joinedDate" in body) employee.joinedDate = body.joinedDate ? dateField(body.joinedDate, "joined date") : "";
-  if ("phone" in body) employee.phone = optionalString(body.phone, "phone", 40);
+  if ("phone" in body) {
+    employee.phone = optionalString(body.phone, "phone", 40);
+    if (employee.phone && !/^(?=(?:\D*\d){7,20}\D*$)[+0-9().\s-]+$/.test(employee.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid phone number with 7 to 20 digits.");
+  }
   if (employee.isModified("loginId") && (await Employee.exists({ _id: { $ne: employee._id }, loginId: employee.loginId }) || await User.exists({ loginId: employee.loginId, _id: { $ne: employee.userId } }))) throw new HttpError(409, "DUPLICATE_LOGIN", "That login ID is already in use.");
   await employee.save();
-  if (employee.userId) await User.updateOne({ _id: employee.userId }, { $set: { employeeId: employee.employeeId, loginId: employee.loginId, name: employee.name, email: employee.email, department: employee.department, designation: employee.designation, joinedDate: employee.joinedDate || "", status: employee.status === "Inactive" ? "inactive" : "active" } });
+  if (employee.userId) await User.updateOne({ _id: employee.userId }, { $set: { employeeId: employee.employeeId, loginId: employee.loginId, name: employee.name, email: employee.email, phone: employee.phone || "", department: employee.department, designation: employee.designation, joinedDate: employee.joinedDate || "", status: employee.status === "Inactive" ? "inactive" : "active" } });
   await writeAudit(request.user._id, "employee.updated", "Employee", employee._id, { employeeId: employee.employeeId });
   response.json({ data: employee });
 });
@@ -75,13 +78,15 @@ export const updateAccount = asyncHandler(async (request, response) => {
   if (user.role === "super_admin") throw new HttpError(400, "PROTECTED_ACCOUNT", "Super Admin account metadata cannot be edited here.");
   if (request.user.role === "admin" && (request.user.permissions?.["user-access"] !== true || user.role !== "staff")) throw new HttpError(403, "ACCOUNT_UPDATE_FORBIDDEN", "Admins with User Access permission may edit Staff accounts only.");
   const input = request.body || {};
-  const allowed = ["name", "email", "department", "designation", "joinedDate"];
+  const allowed = ["name", "email", "department", "designation", "joinedDate", "phone"];
   if (Object.keys(input).some(key => !allowed.includes(key))) throw new HttpError(400, "INVALID_FIELD", "Unknown or protected account fields were submitted.");
   if ("name" in input) user.name = text(input.name, "full name", { max: 120 });
   if ("email" in input) user.email = validEmail(input.email);
   if ("department" in input) user.department = text(input.department, "department", { max: 100 });
   if ("designation" in input) user.designation = text(input.designation, "designation", { max: 120 });
   if ("joinedDate" in input) user.joinedDate = input.joinedDate ? dateField(input.joinedDate, "date of joining") : "";
+  if ("phone" in input) user.phone = optionalString(input.phone, "phone", 40);
+  if (user.phone && !/^(?=(?:\D*\d){7,20}\D*$)[+0-9().\s-]+$/.test(user.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid phone number with 7 to 20 digits.");
   if ("email" in input && await User.exists({ _id: { $ne: user._id }, email: user.email })) throw new HttpError(409, "EMAIL_IN_USE", "That work email is already assigned to another account.");
   let previousEmployee = null;
   if (user.role === "staff") {
@@ -89,7 +94,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
     try {
       await Employee.findOneAndUpdate(
         { userId: user._id },
-        { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate: user.joinedDate || "", status: user.status === "active" ? "Active" : "Inactive" }, $setOnInsert: { employeeId: user.employeeId, loginId: user.loginId, userId: user._id } },
+        { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate: user.joinedDate || "", phone: user.phone || "", status: user.status === "active" ? "Active" : "Inactive" }, $setOnInsert: { employeeId: user.employeeId, loginId: user.loginId, userId: user._id } },
         { upsert: true, new: true, runValidators: true }
       );
     } catch (error) {

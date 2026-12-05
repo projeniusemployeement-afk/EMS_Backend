@@ -73,6 +73,17 @@ test("Super Admin creates Staff and links its Employee directory row", async () 
   assert.equal(models.employees[0].joinedDate, "2026-01-15");
 });
 
+test("Staff creation stores a validated phone number on the shared account and employee records", async () => {
+  const models = fakeModels();
+  const { name, department, designation, joinedDate, role, status, password } = account("staff", "phone");
+  const input = { name, department, designation, joinedDate, role, status, password, phone: "+91 (98765) 43210" };
+  validateAccountBody(input);
+  const result = await createUser(input, superAdmin, { ...models, audit: async () => {} });
+  assert.equal(result.phone, input.phone);
+  assert.equal(models.employees[0].phone, input.phone);
+  assert.throws(() => validateAccountBody({ ...input, phone: "call me" }), { code: "INVALID_PHONE" });
+});
+
 test("Staff account creation assigns the next unused EMP identifier", async () => {
   const models = fakeModels();
   models.users.push({ _id: "legacy-staff", role: "staff", employeeId: "emp-009" });

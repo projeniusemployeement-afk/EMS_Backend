@@ -75,7 +75,7 @@ export async function createUser(input, actor, { UserModel = User, EmployeeModel
   let user;
   try {
     user = await UserModel.create({
-    name, loginId, employeeId, email,
+    name, loginId, employeeId, email, phone: input.phone || "",
     role, department: text(input.department, "department", { max: 100 }),
     designation: text(input.designation, "designation", { max: 120 }), joinedDate,
     status: enumField(input.status || "active", "status", accountStatus),
@@ -87,7 +87,7 @@ export async function createUser(input, actor, { UserModel = User, EmployeeModel
   }
   if (role === "staff") {
     try {
-      await EmployeeModel.create({ employeeId, loginId, userId: user._id, name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate, status: user.status === "active" ? "Active" : "Inactive" });
+      await EmployeeModel.create({ employeeId, loginId, userId: user._id, name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate, phone: user.phone, status: user.status === "active" ? "Active" : "Inactive" });
     } catch (error) {
       await UserModel.deleteOne({ _id: user._id });
       if (error?.code === 11000) throw new HttpError(409, "ACCOUNT_IDENTIFIER_IN_USE", "The generated account ID or work email is already in use.");
