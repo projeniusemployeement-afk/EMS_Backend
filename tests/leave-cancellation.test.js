@@ -34,7 +34,7 @@ test("staff cancellation atomically scopes by owner and Pending status, then aud
 
 test("staff cannot cancel another person's request or a request no longer pending", async () => {
   let ownerQuery;
-  await assert.rejects(cancelLeave(staff, leaveId, {
+  await assert.rejects(cancelLeave(staff, leaveId, { reason: "Changed plans",
     LeaveModel: {
       findOneAndUpdate: async () => null,
       findOne: filter => { ownerQuery = filter; return query(null); }
@@ -43,7 +43,7 @@ test("staff cannot cancel another person's request or a request no longer pendin
   }), error => error.status === 404 && error.code === "LEAVE_NOT_FOUND");
   assert.deepEqual(ownerQuery, { _id: leaveId, employeeId: staffId });
 
-  await assert.rejects(cancelLeave(staff, leaveId, {
+  await assert.rejects(cancelLeave(staff, leaveId, { reason: "Changed plans",
     LeaveModel: {
       findOneAndUpdate: async () => null,
       findOne: () => query({ ...baseLeave, status: "Approved" })
@@ -77,7 +77,7 @@ test("admin review cannot race a completed cancellation", async () => {
 test("admin approval and rejection retain the Pending-only workflow", async () => {
   for (const status of ["Approved", "Rejected"]) {
     let criteria, notification, auditData;
-    const result = await reviewLeave({ _id: adminId, role: "admin" }, leaveId, { status }, {
+    const result = await reviewLeave({ _id: adminId, role: "admin" }, leaveId, { status, reason: status === "Rejected" ? "Insufficient staffing" : "" }, {
       LeaveModel: {
         findOneAndUpdate: async (filter, update, options) => {
           criteria = { filter, update, options };
