@@ -6,7 +6,7 @@ import { identifier, text, validEmail, enumField, dateField, optionalString, pas
 import { pagination } from "../../shared/utils/pagination.js";
 import { changePermissions, changeUserStatus, createUser, publicUser, reserveAccountIdentity, resetPassword } from "./users.service.js";
 import { writeAudit } from "../audit-logs/auditLogs.service.js";
-import { validateAccountBody, validatePasswordResetBody } from "./users.validation.js";
+import { validateAccountBody, validateEmployeeAccountBody, validatePasswordResetBody } from "./users.validation.js";
 import { notifyAdmins } from "../notifications/adminNotifications.service.js";
 import { optimizeAttendancePhoto } from "../attendance/photoProcessor.js";
 import { persistPhotoRecord } from "../attendance/photoStorage.js";
@@ -65,6 +65,11 @@ export const listAccounts = asyncHandler(async (request, response) => {
 
 export const createAccount = asyncHandler(async (request, response) => response.status(201).json({ data: await createUser(validateAccountBody(request.body), request.user) }));
 
+export const createEmployeeAccount = asyncHandler(async (request, response) => {
+  const body = validateEmployeeAccountBody(request.body);
+  response.status(201).json({ data: await createUser(body, request.user) });
+});
+
 export const previewAccountIdentity = asyncHandler(async (request, response) => {
   const { role, name } = request.body || {};
   const allowed = request.user.role === "super_admin" || request.user.role === "admin" && request.user.permissions?.["user-access"] === true && role === "staff";
@@ -94,7 +99,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
     try {
       await Employee.findOneAndUpdate(
         { userId: user._id },
-        { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate: user.joinedDate || "", phone: user.phone || "", status: user.status === "active" ? "Active" : "Inactive" }, $setOnInsert: { employeeId: user.employeeId, loginId: user.loginId, userId: user._id } },
+        { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate: user.joinedDate || "", phone: user.phone || "", status: previousEmployee?.status === "On leave" ? "On leave" : user.status === "active" ? "Active" : "Inactive" }, $setOnInsert: { employeeId: user.employeeId, loginId: user.loginId, userId: user._id } },
         { upsert: true, new: true, runValidators: true }
       );
     } catch (error) {

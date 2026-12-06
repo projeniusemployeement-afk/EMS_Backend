@@ -23,6 +23,11 @@ export function validateAccountBody(body = {}) {
   return body;
 }
 
+export function validateEmployeeAccountBody(body = {}) {
+  if (body?.role && body.role !== "staff") throw new HttpError(400, "INVALID_ROLE", "Employee creation only supports Staff accounts.");
+  return validateAccountBody({ ...body, role: "staff", permissions: {} });
+}
+
 export function validatePasswordResetBody(body = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "INVALID_BODY", "Password details must be an object.");
   if (Object.keys(body).some(key => !["password", "confirmPassword"].includes(key))) throw new HttpError(400, "INVALID_FIELD", "Only a new password and its confirmation may be submitted.");

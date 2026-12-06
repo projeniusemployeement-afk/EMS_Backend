@@ -16,15 +16,16 @@ const AttendanceSchema = new mongoose.Schema({
   checkOutAt: { type: Date, default: null },
   checkOutTime: { type: String, default: "", match: /^(?:|(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)$/ },
   status: { type: String, enum: ["Present", "Grace Time", "Delayed", "Absent", "Leave"], required: true },
+  source: { type: String, enum: ["", "employee_gps", "admin_manual"], default: "" },
   photoStorageKey: { type: String, required: false, maxlength: 240 },
   photoMimeType: { type: String, enum: ["image/webp"], required: false },
   photoSizeBytes: { type: Number, min: 1, required: false },
   photoWidth: { type: Number, min: 1, max: 1280, required: false },
   photoHeight: { type: Number, min: 1, max: 1280, required: false },
   photoUploadedAt: { type: Date, required: false },
-  location: { type: attendanceLocationSchema, required: function() { return ["Present", "Grace Time", "Delayed"].includes(this.status); } },
+  location: { type: attendanceLocationSchema, required: function() { return this.source !== "admin_manual" && ["Present", "Grace Time", "Delayed"].includes(this.status); } },
   absenceReason: { type: String, enum: ["", "cutoff", "approved_leave"], default: "" }
-}, { timestamps: true, strict: "throw", collection: "attendance_records" });
+}, { timestamps: true, strict: "throw", optimisticConcurrency: true, collection: "attendance_records" });
 AttendanceSchema.index({ employeeId: 1, workDate: 1 }, { unique: true });
 AttendanceSchema.index({ workDate: -1, status: 1 });
 export default mongoose.model("Attendance", AttendanceSchema, "attendance_records");

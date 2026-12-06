@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { changeOwnPassword, createAccount, getOwnProfilePhoto, listAccounts, ownProfile, previewAccountIdentity, removeOwnProfilePhoto, resetAccountPassword, updateAccount, updateAccountPermissions, updateAccountStatus, updateOwnProfile, updateOwnProfilePhoto } from "./users.controller.js";
+import { changeOwnPassword, createAccount, createEmployeeAccount, getOwnProfilePhoto, listAccounts, ownProfile, previewAccountIdentity, removeOwnProfilePhoto, resetAccountPassword, updateAccount, updateAccountPermissions, updateAccountStatus, updateOwnProfile, updateOwnProfilePhoto } from "./users.controller.js";
 import multer from "multer";
 import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
 
@@ -14,6 +14,7 @@ router.patch("/me", updateOwnProfile);
 router.put("/me/password", requireRoles("super_admin"), changeOwnPassword);
 router.get("/accounts", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? listAccounts(request, response, next) : requirePermission("user-access")(request, response, () => listAccounts(request, response, next)));
 router.post("/accounts/identity-preview", requireRoles("admin", "super_admin"), previewAccountIdentity);
+router.post("/employees", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? createEmployeeAccount(request, response, next) : requirePermission("user-access")(request, response, () => createEmployeeAccount(request, response, next)));
 router.post("/accounts", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? createAccount(request, response, next) : requirePermission("user-access")(request, response, () => createAccount(request, response, next)));
 router.patch("/accounts/:id", requireRoles("admin", "super_admin"), updateAccount);
 router.patch("/accounts/:id/status", requireRoles("super_admin"), updateAccountStatus);

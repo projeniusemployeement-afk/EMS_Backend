@@ -6,10 +6,10 @@ import { HttpError } from "../../shared/errors/AppError.js";
 
 export const listEmployees = asyncHandler(async (request, response) => response.json(await list(request.query)));
 export const updateEmployee = asyncHandler(async (request, response) => response.json({ data: await update(request.user, request.params.id, request.body) }));
-export const getEmployeeProfilePhoto = storage => asyncHandler(async (request, response) => {
-  const employee = await Employee.findById(request.params.id).select("userId").lean();
+export const getEmployeeProfilePhoto = (storage, { EmployeeModel = Employee, UserModel = User } = {}) => asyncHandler(async (request, response) => {
+  const employee = await EmployeeModel.findById(request.params.id).select("userId").lean();
   if (!employee) throw new HttpError(404, "EMPLOYEE_NOT_FOUND", "Employee record not found.");
-  const user = employee.userId ? await User.findById(employee.userId).select("profilePhotoStorageKey").lean() : null;
+  const user = employee.userId ? await UserModel.findById(employee.userId).select("profilePhotoStorageKey").lean() : null;
   if (!user?.profilePhotoStorageKey) throw new HttpError(404, "PROFILE_PHOTO_NOT_FOUND", "This employee has not uploaded a profile photo.");
   let image;
   try { image = await storage.get(user.profilePhotoStorageKey); }

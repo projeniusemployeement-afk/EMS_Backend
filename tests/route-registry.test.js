@@ -95,6 +95,15 @@ test("employee profile photos are protected by the Admin employee route", async 
   assert.equal((await response.json()).error.code, "AUTH_REQUIRED");
 }));
 
+test("attendance correction and request APIs require authentication", async t => withServer(t, async base => {
+  const history = await fetch(`${base}/attendance/0123456789abcdef01234567/corrections`, { headers: { "X-Portal": "admin" } });
+  const requests = await fetch(`${base}/attendance/correction-requests`, { headers: { "X-Portal": "staff" } });
+  const submit = await fetch(`${base}/attendance/correction-requests`, { method: "POST", headers: { "X-Portal": "staff", "Content-Type": "application/json" }, body: JSON.stringify({ date: "2026-12-01", requestedValues: { checkIn: "09:00" }, reason: "Forgot" }) });
+  assert.equal(history.status, 401);
+  assert.equal(requests.status, 401);
+  assert.equal(submit.status, 403);
+}));
+
 test("employee photo access requires an Admin role and employee permission", () => {
   let roleError;
   requireRoles("admin", "super_admin")({ user: { role: "staff" } }, {}, error => { roleError = error; });

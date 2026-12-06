@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import bcrypt from "bcryptjs";
 import { createUser, reserveAccountIdentity } from "../src/modules/users/users.service.js";
-import { validateAccountBody, validatePasswordResetBody } from "../src/modules/users/users.validation.js";
+import { validateAccountBody, validateEmployeeAccountBody, validatePasswordResetBody } from "../src/modules/users/users.validation.js";
 import { portalAllowsRole } from "../src/modules/auth/auth.validation.js";
 
 function fakeModels() {
@@ -71,6 +71,13 @@ test("Super Admin creates Staff and links its Employee directory row", async () 
   assert.equal(models.employees[0].employeeId, result.employeeId);
   assert.equal(models.users[0].joinedDate, "2026-01-15");
   assert.equal(models.employees[0].joinedDate, "2026-01-15");
+});
+
+test("Employee creation payload is fixed to Staff and rejects Admin role requests", () => {
+  const body = { name: "Valid Staff", department: "Operations", designation: "Coordinator", joinedDate: "2026-01-15", password: "ValidAccountPass2026!", role: "staff" };
+  assert.equal(validateEmployeeAccountBody(body).role, "staff");
+  assert.deepEqual(validateEmployeeAccountBody(body).permissions, {});
+  assert.throws(() => validateEmployeeAccountBody({ ...body, role: "admin" }), error => error.code === "INVALID_ROLE");
 });
 
 test("Staff creation stores a validated phone number on the shared account and employee records", async () => {

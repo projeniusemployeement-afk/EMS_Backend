@@ -19,6 +19,9 @@ import CalendarEvent from "../calendar/calendar.model.js";
 import { getMonthlyAttendance } from "./monthlyAttendance.service.js";
 import { getMonthlyWorkingDays, getMonthlyWorkingDaysRange, saveMonthlyWorkingDays } from "./monthlyWorkingDays.service.js";
 import MonthlyWorkingDays from "./monthlyWorkingDays.model.js";
+import { applyAttendanceCorrection, listAttendanceCorrections } from "./attendanceCorrections.service.js";
+import AttendanceCorrectionAudit from "./attendanceCorrectionAudit.model.js";
+import { listAttendanceCorrectionRequests, reviewAttendanceCorrectionRequest, submitAttendanceCorrectionRequest } from "./attendanceCorrectionRequests.service.js";
 
 const checkedInStatuses = new Set(["Present", "Grace Time", "Delayed"]);
 
@@ -124,7 +127,10 @@ async function attendanceDto(items) {
       id: String(item._id), employeeId: employee?.employeeId || user?.employeeId || String(item.employeeId), employeeName: employee?.name || user?.name || "Employee profile unavailable", department: employee?.department || user?.department || "", employeeLinkMissing: !employee,
       date: item.workDate, checkin: item.checkInTime, checkout: item.checkOutTime || "", status: item.status,
       location: item.location, incompleteCheckout: Boolean(item.checkInAt && !item.checkOutAt),
-      hasPhoto: Boolean(item.photoStorageKey)
+      hasPhoto: Boolean(item.photoStorageKey),
+      gpsVerified: Boolean(item.location && Number.isFinite(item.location.latitude) && Number.isFinite(item.location.longitude) && Number.isFinite(item.location.accuracyMeters)),
+      source: item.source || (item.checkInAt ? "employee_gps" : ""),
+      workingHours: item.checkInAt && item.checkOutAt ? `${Math.floor(Math.max(0, item.checkOutAt - item.checkInAt) / 3600000)}h ${String(Math.floor((Math.max(0, item.checkOutAt - item.checkInAt) % 3600000) / 60000)).padStart(2, "0")}m` : item.checkInAt ? "Pending" : ""
     };
   });
 }
@@ -193,6 +199,35 @@ export const listOrganizationAttendance = asyncHandler(async (request, response)
   response.json({ data: await attendanceDto(items), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 });
 
+export const correctAttendance = timeZone => asyncHandler(async (request, response) => {
+  const { record, audit } = await applyAttendanceCorrection({ attendanceId: request.params.attendanceId, input: request.body, admin: request.user, timeZone });
+  await writeAudit(request.user._id, "attendance.corrected", "Attendance", record._id, { auditId: String(audit._id), reason: request.body.reason });
+  response.json({ data: { ...(await attendanceDto([record]))[0], auditId: String(audit._id) } });
+});
+
+export const attendanceCorrectionHistory = asyncHandler(async (request, response) => {
+  if (!mongoose.Types.ObjectId.isValid(request.params.attendanceId)) throw new HttpError(400, "INVALID_ATTENDANCE_ID", "The attendance record ID is invalid.");
+  const record = await Attendance.findById(request.params.attendanceId).select("_id").lean();
+  if (!record) throw new HttpError(404, "ATTENDANCE_NOT_FOUND", "The attendance record could not be found.");
+  const history = await listAttendanceCorrections(record._id, AttendanceCorrectionAudit);
+  response.set("Cache-Control", "private, no-store");
+  response.json({ data: history });
+});
+
+export const createAttendanceCorrectionRequest = asyncHandler(async (request, response) => {
+  const saved = await submitAttendanceCorrectionRequest(request.user, request.body);
+  response.status(201).json({ data: saved });
+});
+
+export const getAttendanceCorrectionRequests = asyncHandler(async (request, response) => {
+  response.json({ data: await listAttendanceCorrectionRequests(request.user, request.query) });
+});
+
+export const reviewAttendanceCorrection = timeZone => asyncHandler(async (request, response) => {
+  const saved = await reviewAttendanceCorrectionRequest({ requestId: request.params.requestId, admin: request.user, status: request.body?.status, reason: request.body?.reason, timeZone });
+  response.json({ data: saved });
+});
+
 export const getTodayAttendance = timeZone => asyncHandler(async (request, response) => {
   await processAbsences(timeZone);
   const { date } = localDateTimeParts(new Date(), timeZone);
@@ -255,7 +290,7 @@ export const checkIn = (photoStorage, timeZone, geocoderConfig = {}) => asyncHan
   }
   try {
     const record = await persistPhotoRecord(photoStorage, photoFileId, async () => {
-      const attendanceData = { checkInAt: now, checkInTime: parts.time, checkOutAt: null, checkOutTime: "", status: attendanceStatusFromSeconds(parts.seconds), photoStorageKey: photoFileId, photoMimeType: photo.contentType, photoSizeBytes: photo.sizeBytes, photoWidth: photo.width, photoHeight: photo.height, photoUploadedAt: now, location, absenceReason: "" };
+      const attendanceData = { checkInAt: now, checkInTime: parts.time, checkOutAt: null, checkOutTime: "", status: attendanceStatusFromSeconds(parts.seconds), source: "employee_gps", photoStorageKey: photoFileId, photoMimeType: photo.contentType, photoSizeBytes: photo.sizeBytes, photoWidth: photo.width, photoHeight: photo.height, photoUploadedAt: now, location, absenceReason: "" };
       const existingAbsence = await Attendance.findOneAndUpdate({ employeeId: request.user._id, workDate: parts.date, status: "Absent" }, { $set: attendanceData }, { new: true, runValidators: true, setDefaultsOnInsert: false });
       const savedRecord = existingAbsence || await Attendance.create({ employeeId: request.user._id, workDate: parts.date, ...attendanceData });
       return savedRecord;

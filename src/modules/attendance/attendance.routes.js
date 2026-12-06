@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
-import { checkIn, checkOut, getAttendancePhoto, getCheckInEligibility, getTodayAttendance, listOrganizationAttendance, listOwnAttendance, monthlyAttendance, readMonthlyWorkingDays, readMonthlyWorkingDaysRange, writeMonthlyWorkingDays } from "./attendance.controller.js";
+import { attendanceCorrectionHistory, checkIn, checkOut, correctAttendance, createAttendanceCorrectionRequest, getAttendanceCorrectionRequests, getAttendancePhoto, getCheckInEligibility, getTodayAttendance, listOrganizationAttendance, listOwnAttendance, monthlyAttendance, readMonthlyWorkingDays, readMonthlyWorkingDaysRange, reviewAttendanceCorrection, writeMonthlyWorkingDays } from "./attendance.controller.js";
 import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
 
 const router = Router();
@@ -9,6 +9,9 @@ router.use(requireAuth);
 router.get("/today", requireRoles("staff"), (request, response, next) => getTodayAttendance(request.app.locals.timeZone)(request, response, next));
 router.get("/check-in-eligibility", requireRoles("staff"), (request, response, next) => getCheckInEligibility(request.app.locals.timeZone)(request, response, next));
 router.get("/mine", requireRoles("staff"), listOwnAttendance);
+router.get("/correction-requests", requireRoles("staff", "admin", "super_admin"), (request, response, next) => request.user.role === "staff" ? getAttendanceCorrectionRequests(request, response, next) : requirePermission("attendance")(request, response, () => getAttendanceCorrectionRequests(request, response, next)));
+router.post("/correction-requests", requireRoles("staff"), createAttendanceCorrectionRequest);
+router.patch("/correction-requests/:requestId/review", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => reviewAttendanceCorrection(request.app.locals.timeZone)(request, response, next));
 router.get("/monthly", monthlyAttendance);
 router.get("/working-days", readMonthlyWorkingDaysRange);
 router.get("/working-days/:month", readMonthlyWorkingDays);
@@ -17,4 +20,6 @@ router.post("/check-in", requireRoles("staff"), photoUpload, (request, response,
 router.get("/:attendanceId/photo", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => getAttendancePhoto(request.app.locals.photoStorage)(request, response, next));
 router.post("/check-out", requireRoles("staff"), (request, response, next) => checkOut(request.app.locals.timeZone)(request, response, next));
 router.get("/organization", requireRoles("admin", "super_admin"), requirePermission("attendance"), listOrganizationAttendance);
+router.patch("/:attendanceId/corrections", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => correctAttendance(request.app.locals.timeZone)(request, response, next));
+router.get("/:attendanceId/corrections", requireRoles("admin", "super_admin"), requirePermission("attendance"), attendanceCorrectionHistory);
 export default router;
