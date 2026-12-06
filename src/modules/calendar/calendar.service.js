@@ -108,13 +108,25 @@ export function eventInput(input, partial = false, { existingStartDate = "" } = 
   return result;
 }
 
-export async function createCalendarEvent(user, input) {
-  const event = await CalendarEvent.create({ ...eventInput(input), createdBy: user._id });
-  await writeAudit(user._id, "calendar.created", "CalendarEvent", event._id, { status: event.status });
-  await notifyAdmins({ kind: "calendar", title: "New Calendar Event", body: `${event.title} was created with ${event.status.toLowerCase()} status.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:created` });
-  if (event.status === "Published") await notifyAdmins({ kind: "calendar", title: "Calendar Event Published", body: `${event.title} is now published to eligible employees.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:published` });
-  if (event.status === "Published") await notifyEligibleStaff(event, "published");
-  return event;
+export async function createCalendarEvent(user, input, { requestKey = "", EventModel = CalendarEvent, audit = writeAudit, notifyAdmin = notifyAdmins, notifyStaff = notifyEligibleStaff } = {}) {
+  if (requestKey && !/^[\w:-]{16,100}$/.test(requestKey)) throw new HttpError(400, "INVALID_IDEMPOTENCY_KEY", "The event submission key is invalid.");
+  if (requestKey) {
+    const existing = await EventModel.findOne({ createdBy: user._id, createRequestKey: requestKey });
+    if (existing) return { event: existing, created: false };
+  }
+  let event;
+  try { event = await EventModel.create({ ...eventInput(input), ...(requestKey ? { createRequestKey: requestKey } : {}), createdBy: user._id }); }
+  catch (error) {
+    if (error?.code !== 11000 || !requestKey) throw error;
+    const existing = await EventModel.findOne({ createdBy: user._id, createRequestKey: requestKey });
+    if (!existing) throw error;
+    return { event: existing, created: false };
+  }
+  await audit(user._id, "calendar.created", "CalendarEvent", event._id, { status: event.status });
+  await notifyAdmin({ kind: "calendar", title: "New Calendar Event", body: `${event.title} was created with ${event.status.toLowerCase()} status.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:created` });
+  if (event.status === "Published") await notifyAdmin({ kind: "calendar", title: "Calendar Event Published", body: `${event.title} is now published to eligible employees.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:published` });
+  if (event.status === "Published") await notifyStaff(event, "published");
+  return { event, created: true };
 }
 
 export async function updateCalendarEvent(user, eventId, input) {

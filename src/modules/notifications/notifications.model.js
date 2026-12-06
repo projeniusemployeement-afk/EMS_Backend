@@ -13,5 +13,6 @@ const NotificationSchema = new mongoose.Schema({
   readAt: { type: Date, default: null }
 }, { timestamps: true, strict: "throw", collection: "notifications" });
 NotificationSchema.index({ employeeId: 1, createdAt: -1 });
+NotificationSchema.index({ employeeId: 1, readAt: 1 });
 NotificationSchema.index({ dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $type: "string", $gt: "" } } });
 export default mongoose.model("Notification", NotificationSchema, "notifications");

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { deleteAllNotifications, deleteNotification, listNotifications, markAllNotificationsRead, markNotificationRead, unreadNotificationCount } from "./notifications.controller.js";
+import { deleteAllNotifications, deleteNotification, deleteSelectedNotifications, listNotifications, markAllNotificationsRead, markNotificationRead, markNotificationUnread, unreadNotificationCount } from "./notifications.controller.js";
 import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
 
 const router = Router();
@@ -10,6 +10,8 @@ router.use((request, response, next) => request.user.role === "staff" ? next() :
 router.get("/", listNotifications);
 router.patch("/read-all", markAllNotificationsRead);
 router.delete("/", deleteAllNotifications);
+router.post("/selected/delete", deleteSelectedNotifications);
 router.patch("/:id/read", markNotificationRead);
+router.patch("/:id/unread", markNotificationUnread);
 router.delete("/:id", deleteNotification);
 export default router;

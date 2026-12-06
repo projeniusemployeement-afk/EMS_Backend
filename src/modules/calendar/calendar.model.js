@@ -15,7 +15,10 @@ const CalendarEventSchema = new mongoose.Schema({
   customAudience: { type: String, default: "", trim: true, maxlength: 120 },
   scheduledAt: { type: Date, default: null },
   publishedAt: { type: Date, default: null },
+  createRequestKey: { type: String, default: "", maxlength: 100 },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true }
 }, { timestamps: true, strict: "throw", collection: "calendar_events" });
 CalendarEventSchema.index({ status: 1, startDate: 1, endDate: 1 });
+CalendarEventSchema.index({ status: 1, scheduledAt: 1 });
+CalendarEventSchema.index({ createdBy: 1, createRequestKey: 1 }, { unique: true, partialFilterExpression: { createRequestKey: { $type: "string", $gt: "" } }, name: "unique_calendar_create_request" });
 export default mongoose.model("CalendarEvent", CalendarEventSchema, "calendar_events");
