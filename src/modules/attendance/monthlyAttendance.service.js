@@ -6,9 +6,12 @@ import CalendarEvent from "../calendar/calendar.model.js";
 import MonthlyWorkingDays from "./monthlyWorkingDays.model.js";
 import { HttpError } from "../../shared/errors/AppError.js";
 import { pagePermission } from "../../shared/utils/validators.js";
-import { localDateTimeParts, monthlyPenalty } from "../../shared/utils/dateTime.js";
+import { localDateTimeParts } from "../../shared/utils/dateTime.js";
+import AttendanceCorrectionRequest from "./attendanceCorrectionRequest.model.js";
+import { buildMonthlyDeductionDetails, calculateEmployeeMonthlyTotals } from "./monthlyAttendanceCalculations.js";
 
 const monthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+const presentStatuses = new Set(["Present", "Grace Time", "Delayed"]);
 const dateAtMonthDay = (month, day) => `${month}-${String(day).padStart(2, "0")}`;
 const regexEscape = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const workingDateConfigurationDays = (dates, joinedDate) => dates.filter(date => !joinedDate || date >= joinedDate).length;
@@ -22,6 +25,7 @@ export async function getMonthlyAttendance(user, query, timeZone, models = {}) {
   const LeaveModel = models.LeaveModel || LeaveRequest;
   const CalendarModel = models.CalendarModel || CalendarEvent;
   const WorkingDaysModel = models.WorkingDaysModel || MonthlyWorkingDays;
+  const CorrectionRequestModel = models.CorrectionRequestModel || AttendanceCorrectionRequest;
   let employeeUserId = user._id;
   let employee = null;
   if (user.role !== "staff") {
@@ -40,20 +44,30 @@ export async function getMonthlyAttendance(user, query, timeZone, models = {}) {
   const monthEnd = dateAtMonthDay(query.month, new Date(Date.UTC(year, monthNum, 0)).getUTCDate());
   const users = employeeUserId ? [{ _id: employeeUserId }] : await UserModel.find({ role: "staff", status: "active" }).select("_id").lean();
   const ids = users.map(item => item._id);
-  const [attendance, leaves, holidays, employees, workingDayConfiguration] = await Promise.all([
+  const [attendance, leaves, holidays, correctionRequests, employees, workingDayConfiguration] = await Promise.all([
     AttendanceModel.find({ employeeId: { $in: ids }, workDate: { $gte: monthStart, $lte: monthEnd } }).lean(),
-    LeaveModel.find({ employeeId: { $in: ids }, status: "Approved", startDate: { $lte: monthEnd }, endDate: { $gte: monthStart } }).select("employeeId startDate endDate type status").lean(),
+    LeaveModel.find({ employeeId: { $in: ids }, status: "Approved", startDate: { $lte: monthEnd }, endDate: { $gte: monthStart } }).select("employeeId startDate endDate type status reason reviewedBy reviewedAt").lean(),
     CalendarModel.find({ status: "Published", category: "Holiday", startDate: { $lte: monthEnd }, endDate: { $gte: monthStart } }).select("title startDate endDate").lean(),
+    CorrectionRequestModel.find({ employeeId: { $in: ids }, workDate: { $gte: monthStart, $lte: monthEnd } }).select("employeeId workDate requestedValues reason status reviewReason reviewerName reviewedAt createdAt").lean(),
     employee ? [employee] : EmployeeModel.find({ userId: { $in: ids }, status: { $ne: "Inactive" } }).select("userId employeeId name department joinedDate").lean(),
     WorkingDaysModel.findOne({ year, month: monthNum }).lean()
   ]);
   const configured = Boolean(workingDayConfiguration);
-  const workingDateSet = new Set(workingDayConfiguration?.workingDates || []);
   const holidayCovers = date => holidays.find(item => item.startDate <= date && item.endDate >= date);
-  const monthWorkingDates = workingDayConfiguration?.workingDates || [];
+  const configuredWorkingDates = workingDayConfiguration?.workingDates || [];
+  const holidayDates = new Set(Array.from({ length: Number(monthEnd.slice(-2)) }, (_, index) => dateAtMonthDay(query.month, index + 1)).filter(date => Boolean(holidayCovers(date))));
+  const monthWorkingDates = configuredWorkingDates.filter(date => !holidayDates.has(date));
+  const workingDateSet = new Set(monthWorkingDates);
   const attendanceByKey = new Map(attendance.map(item => [`${item.employeeId}:${item.workDate}`, item]));
   const employeeByUser = new Map(employees.map(item => [String(item.userId), item]));
   const leaveCovers = (id, date) => leaves.find(item => String(item.employeeId) === String(id) && item.startDate <= date && item.endDate >= date);
+  const correctionsByKey = new Map();
+  for (const request of correctionRequests) {
+    const key = `${request.employeeId}:${request.workDate}`;
+    const list = correctionsByKey.get(key) || [];
+    list.push(request);
+    correctionsByKey.set(key, list);
+  }
   const today = localDateTimeParts(new Date(), timeZone).date;
   const daysInMonth = Number(monthEnd.slice(-2));
   const records = [];
@@ -69,34 +83,40 @@ export async function getMonthlyAttendance(user, query, timeZone, models = {}) {
       const source = attendanceByKey.get(`${person._id}:${date}`);
       const leave = leaveCovers(person._id, date);
       const holiday = holidayCovers(date);
-      const isWorkingDay = workingDateSet.has(date) && (!profile.joinedDate || date >= profile.joinedDate);
+      const isHoliday = Boolean(holiday);
+      const isWorkingDay = workingDateSet.has(date) && !isHoliday && (!profile.joinedDate || date >= profile.joinedDate);
       let status = "Not Configured";
-      if (!configured) {
-        if (source?.status === "Leave") status = "Approved Leave";
+      if (!configured && isHoliday) status = source?.status && presentStatuses.has(source.status) ? source.status : "Holiday";
+      else if (!configured) {
+        if (source?.status === "Leave" || leave) status = "Approved Leave";
         else if (source) status = source.status;
       } else if (isWorkingDay) {
         if (leave || source?.status === "Leave") status = "Approved Leave";
         else if (source?.status === "Absent") status = "Absent";
         else if (source?.status === "Delayed") status = "Delayed";
-        else if (source && ["Present", "Grace Time"].includes(source.status)) status = "Present";
+        else if (source?.status === "Grace Time") status = "Grace Time";
+        else if (source?.status === "Half-day") status = "Half-day";
+        else if (source?.status === "Permission") status = "Permission";
+        else if (source && source.status === "Present") status = "Present";
         else if (date < today) status = "Absent";
         else status = "Working day";
-      } else if (source) status = source.status;
-      else if (holiday) status = "Holiday";
-      else if (weekday === 0 || weekday === 6) status = "Weekend";
+      } else if (isHoliday) status = source?.status && presentStatuses.has(source.status) ? source.status : "Holiday";
+      else if (source) status = source.status;
+      else if (configured && (weekday === 0 || weekday === 6)) status = "Weekly off";
       else status = configured ? "Non-working day" : "Not Configured";
-      const row = { date, day: new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }), checkIn: source?.checkInTime || "", checkOut: source?.checkOutTime || "", status, delay: status === "Delayed", isWorkingDay, attendanceId: source?._id ? String(source._id) : "", employeeId: profile.employeeId, employeeName: profile.name, department: profile.department || "" };
+      const workHours = source?.checkInAt && source?.checkOutAt ? Math.max(0, new Date(source.checkOutAt) - new Date(source.checkInAt)) : null;
+      const dayCorrections = correctionsByKey.get(`${person._id}:${date}`) || [];
+      const row = { date, day: new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }), checkIn: source?.checkInTime || "", checkOut: source?.checkOutTime || "", workingHours: workHours == null ? source?.checkInAt ? "Pending" : "" : `${Math.floor(workHours / 3600000)}h ${String(Math.floor(workHours % 3600000 / 60000)).padStart(2, "0")}m`, status, arrivalClassification: ["Grace Time", "Delayed"].includes(status) ? status : "", delay: status === "Delayed", isWorkingDay, attendanceId: source?._id ? String(source._id) : "", incompleteCheckout: Boolean(source?.checkInAt && !source?.checkOutAt), hasPhoto: Boolean(source?.photoStorageKey), gpsCaptured: Boolean(source?.location?.latitude != null && source?.location?.longitude != null), source: source?.source || (source?.checkInAt ? "employee_gps" : ""), employeeId: profile.employeeId, employeeName: profile.name, department: profile.department || "", leaveDetails: leave ? { type: leave.type, reason: leave.reason, status: leave.status, reviewedAt: leave.reviewedAt || null } : null, correctionRequests: dayCorrections.map(item => ({ id: String(item._id), status: item.status, reason: item.reason, reviewReason: item.reviewReason || "", requestedValues: item.requestedValues, reviewerName: item.reviewerName || "", reviewedAt: item.reviewedAt || null })) };
       rows.push(row);
     }
-    const working = configured ? rows.filter(item => item.isWorkingDay) : [];
-    const actualAttendance = rows.filter(item => item.attendanceId);
-    const presentDays = (configured ? working : actualAttendance).filter(item => ["Present", "Delayed"].includes(item.status)).length;
-    const approvedLeaveDays = configured ? working.filter(item => item.status === "Approved Leave").length : null;
-    const absentDays = configured ? working.filter(item => item.status === "Absent").length : actualAttendance.filter(item => item.status === "Absent").length;
-    const delayedEntries = (configured ? working : actualAttendance).filter(item => item.status === "Delayed").length;
-    const expectedWorkingDays = configured ? workingDateConfigurationDays(monthWorkingDates, profile.joinedDate) : null;
-    const elapsedWorkingDays = configured ? working.filter(item => item.date <= today).length : 0;
-    const summary = { employeeId: profile.employeeId, employeeName: profile.name, department: profile.department || "", totalWorkingDays: expectedWorkingDays, presentDays, approvedLeaveDays, absentDays, delayedEntries, lateEntryDeduction: monthlyPenalty(delayedEntries), attendancePercentage: elapsedWorkingDays ? Math.round(presentDays / elapsedWorkingDays * 100) : null };
+    const totals = calculateEmployeeMonthlyTotals(rows, { configured, totalWorkingDays: configured ? workingDateConfigurationDays(monthWorkingDates, profile.joinedDate) : null, joinedDate: profile.joinedDate, today });
+    const correctionCounts = {
+      Pending: correctionRequests.filter(item => String(item.employeeId) === String(person._id) && ["Pending", "Reviewing"].includes(item.status)).length,
+      Approved: correctionRequests.filter(item => String(item.employeeId) === String(person._id) && item.status === "Approved").length,
+      Rejected: correctionRequests.filter(item => String(item.employeeId) === String(person._id) && item.status === "Rejected").length
+    };
+    const deductionDetails = buildMonthlyDeductionDetails(rows);
+    const summary = { employeeId: profile.employeeId, employeeName: profile.name, department: profile.department || "", ...totals, permissionDays: null, halfDays: null, correctionCounts, deductionDetails };
     perEmployee.push({ ...summary, rows });
     records.push(...rows);
   }

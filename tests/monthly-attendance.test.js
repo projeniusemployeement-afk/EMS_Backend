@@ -5,18 +5,20 @@ import { processAbsences } from "../src/modules/attendance/attendance.controller
 import { localDateTimeParts } from "../src/shared/utils/dateTime.js";
 
 const chain = value => ({ select() { return this; }, lean: async () => value });
+const correctionRequests = { find: () => chain([]) };
 const januaryWorkingDates = Array.from({ length: 31 }, (_, index) => `2020-01-${String(index + 1).padStart(2, "0")}`).filter(date => ![0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) && date !== "2020-01-01");
 
 test("monthly attendance is scoped to the authenticated staff member and calculates delay deductions", async () => {
   const staffId = "staff-mongo-id";
   const employee = { userId: staffId, employeeId: "EMP-1", name: "Staff One", department: "Ops", status: "Active", joinedDate: "2020-01-01" };
   const models = {
+    CorrectionRequestModel: { find: () => chain(["Pending", "Approved", "Rejected"].map(status => ({ _id: status, employeeId: staffId, workDate: "2020-01-06", status, requestedValues: { checkIn: "10:00" }, reason: "Correction" }))) },
     UserModel: { findOne: () => chain({ preferences: { weeklyOffDays: [0, 6] } }) },
-    WorkingDaysModel: { findOne: () => chain({ workingDates: januaryWorkingDates, totalWorkingDays: januaryWorkingDates.length }) },
+    WorkingDaysModel: { findOne: () => chain({ workingDates: [...januaryWorkingDates, "2020-01-01"], totalWorkingDays: januaryWorkingDates.length + 1 }) },
     EmployeeModel: { findOne: () => chain(employee) },
     AttendanceModel: { find: () => ({ lean: async () => [
-      { employeeId: staffId, workDate: "2020-01-06", status: "Delayed", checkInTime: "10:40:00", checkOutTime: "18:00:00" },
-      { employeeId: staffId, workDate: "2020-01-07", status: "Delayed", checkInTime: "10:41:00", checkOutTime: "18:00:00" }
+      { _id: "attendance-a", employeeId: staffId, workDate: "2020-01-06", status: "Delayed", checkInTime: "10:40:00", checkOutTime: "", checkInAt: new Date("2020-01-06T05:10:00Z"), checkOutAt: null },
+      { _id: "attendance-b", employeeId: staffId, workDate: "2020-01-07", status: "Delayed", checkInTime: "10:41:00", checkOutTime: "18:00:00", checkInAt: new Date("2020-01-07T05:11:00Z"), checkOutAt: new Date("2020-01-07T12:30:00Z") }
     ] }) },
     LeaveModel: { find: () => chain([{ employeeId: staffId, startDate: "2020-01-08", endDate: "2020-01-08", status: "Approved" }]) },
     CalendarModel: { find: () => chain([{ title: "New Year", startDate: "2020-01-01", endDate: "2020-01-01" }]) }
@@ -27,6 +29,8 @@ test("monthly attendance is scoped to the authenticated staff member and calcula
   assert.equal(result.summary.lateEntryDeduction, 0.5);
   assert.equal(result.summary.approvedLeaveDays, 1);
   assert.equal(result.summary.absentDays, 19);
+  assert.equal(result.summary.missingCheckouts, 1);
+  assert.deepEqual(result.summary.correctionCounts, { Pending: 1, Approved: 1, Rejected: 1 });
   assert.equal(result.companyWorkingDays, 22);
   assert.equal(result.records.find(row => row.date === "2020-01-01").status, "Holiday");
   assert.equal(result.records.find(row => row.date === "2020-01-08").status, "Approved Leave");
@@ -41,6 +45,7 @@ test("company working days are unique calendar dates, not employee-day totals", 
   const people = [{ _id: "u1" }, { _id: "u2" }];
   const profiles = people.map((person, index) => ({ userId: person._id, employeeId: `EMP-${index + 1}`, name: `Staff ${index + 1}`, department: index ? "Sales" : "Ops", status: "Active", joinedDate: "2020-01-01" }));
   const models = {
+    CorrectionRequestModel: correctionRequests,
     UserModel: { find: () => chain(people), findOne: () => chain({ preferences: { weeklyOffDays: [0, 6] } }) },
     WorkingDaysModel: { findOne: () => chain({ workingDates: januaryWorkingDates, totalWorkingDays: januaryWorkingDates.length }) },
     EmployeeModel: { findOne: filter => chain(profiles.find(profile => filter.employeeId?.test?.(profile.employeeId)) || null), find: () => chain(profiles) },
@@ -64,6 +69,7 @@ test("company working days are unique calendar dates, not employee-day totals", 
 test("monthly attendance never infers workdays or absence when a month is unconfigured", async () => {
   const staffId = "staff-unconfigured";
   const models = {
+    CorrectionRequestModel: correctionRequests,
     EmployeeModel: { findOne: () => chain({ userId: staffId, employeeId: "EMP-U", name: "Staff U", department: "Ops", status: "Active" }) },
     AttendanceModel: { find: () => ({ lean: async () => [] }) },
     LeaveModel: { find: () => chain([]) },
