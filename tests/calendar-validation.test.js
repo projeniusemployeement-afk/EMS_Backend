@@ -240,7 +240,12 @@ test("published event edits preserve publishedAt and reject client submitted pro
   const stored = { _id: id, title: "Town hall", description: "Details", category: "Company", customCategory: "", startDate: shiftDate(today, 2), endDate: shiftDate(today, 2), startTime: "10:30", endTime: "19:00", allDay: false, status: "Published", audience: "Design", customAudience: "", scheduledAt: null, publishedAt, createdBy: "creator", createdAt: new Date("2026-11-01T00:00:00.000Z"), updatedAt: new Date(), async save() { this.updatedAt = new Date(); } };
   const deps = { EventModel: { findById: async () => stored }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async () => {} };
 
-  await updateCalendarEvent({ _id: "admin" }, String(id), { title: "Town hall updated", startTime: "10:30", endTime: "19:00", audience: "Finance", description: "New details" }, deps);
+  const request = calendarEventRequest({ ...stored, id: String(id), title: "Town hall updated", startTime: "10:30", endTime: "19:00", audience: "Finance", description: "New details" });
+  assert.equal(request.method, "PATCH");
+  for (const key of ["publishedAt", "createdAt", "updatedAt", "createdBy", "_id", "id"]) assert.equal(Object.hasOwn(request.body, key), false);
+  assert.equal(request.body.title, "Town hall updated");
+  assert.equal(request.body.audience, "Finance");
+  await updateCalendarEvent({ _id: "admin" }, String(id), request.body, deps);
   assert.equal(stored.title, "Town hall updated");
   assert.equal(stored.startDate, shiftDate(today, 2));
   assert.equal(stored.endDate, shiftDate(today, 2));
@@ -251,6 +256,7 @@ test("published event edits preserve publishedAt and reject client submitted pro
   assert.equal(stored.publishedAt, publishedAt);
   assert.equal(stored.createdBy, "creator");
   assert.throws(() => eventInput({ title: "Updated", publishedAt }), /Unknown or protected event fields were submitted: publishedAt/);
+  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "Unauthorized timestamp", publishedAt: new Date() }, deps), error => error.code === "INVALID_FIELD" && /publishedAt/.test(error.message));
 });
 
 test("published event deletion sends an idempotent cancellation notice; drafts do not", async () => {
