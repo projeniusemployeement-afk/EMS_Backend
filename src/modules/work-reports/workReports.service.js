@@ -146,9 +146,10 @@ export async function getAdminWorkReports(query, timeZone, { UserModel = User, R
   const to = query.to || workDate || from;
   if (!isDateKey(from) || !isDateKey(to) || from > to) throw new HttpError(400, "INVALID_WORK_DATE", "Choose a valid work date range in YYYY-MM-DD format.");
   const { page, limit, skip } = pagination(query);
-  const [users, reports] = await Promise.all([
+  const [users, reports, settingsOwner] = await Promise.all([
     UserModel.find({ role: "staff", status: "active" }).select("_id").lean(),
-    ReportModel.find({ workDate: { $gte: from, $lte: to } }).sort({ workDate: -1 }).lean()
+    ReportModel.find({ workDate: { $gte: from, $lte: to } }).sort({ workDate: -1 }).lean(),
+    UserModel.findOne({ role: "super_admin", status: "active" }).select("preferences.morningUpdateEnabled preferences.morningUpdateEndTime preferences.eveningUpdateEnabled preferences.eveningUpdateEndTime").lean()
   ]);
   const staffIds = [...new Set([...users.map(user => String(user._id)), ...reports.map(report => String(report.employeeId))])];
   const staffUsers = staffIds.length ? await UserModel.find({ _id: { $in: staffIds }, role: "staff" }).select("_id status").lean() : [];
@@ -159,19 +160,36 @@ export async function getAdminWorkReports(query, timeZone, { UserModel = User, R
   const eligibleEmployees = employees.filter(employee => existingIds.has(String(employee.userId)) || activeIds.has(String(employee.userId)) && employee.status !== "Inactive");
   const search = String(query.search || "").trim().toLowerCase();
   const employeeFilter = String(query.employeeId || "").trim().toLowerCase();
-  const matched = eligibleEmployees.filter(employee => (!search || `${employee.name} ${employee.employeeId} ${employee.department}`.toLowerCase().includes(search)) && (!employeeFilter || String(employee.userId).toLowerCase() === employeeFilter || String(employee.employeeId || "").toLowerCase() === employeeFilter));
+  const departmentFilter = String(query.department || "").trim().toLowerCase();
+  const departments = [...new Set(eligibleEmployees.map(employee => String(employee.department || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const matched = eligibleEmployees.filter(employee => (!departmentFilter || String(employee.department || "").trim().toLowerCase() === departmentFilter) && (!search || `${employee.name} ${employee.employeeId} ${employee.department}`.toLowerCase().includes(search)) && (!employeeFilter || String(employee.userId).toLowerCase() === employeeFilter || String(employee.employeeId || "").toLowerCase() === employeeFilter));
   const daily = from === to;
+  const preferences = settingsOwner?.preferences || {};
+  const submissionStatus = (timestamp, date, enabled, endTime) => {
+    if (!timestamp) return "Not Submitted";
+    if (!enabled || !/^\d{4}-\d{2}-\d{2}$/.test(date || "") || !/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime || "")) return "Submitted";
+    const closesAt = new Date(`${date}T${endTime}:59+05:30`).valueOf();
+    return new Date(timestamp).valueOf() > closesAt ? "Late Submitted" : "Submitted";
+  };
+  const withStatuses = row => ({
+    ...row,
+    morningSubmissionStatus: submissionStatus(row.morningSubmittedAt, row.workDate, preferences.morningUpdateEnabled, preferences.morningUpdateEndTime),
+    eveningSubmissionStatus: submissionStatus(row.eveningSubmittedAt, row.workDate, preferences.eveningUpdateEnabled, preferences.eveningUpdateEndTime)
+  });
   const storedRows = reports.filter(report => matched.some(employee => String(employee.userId) === String(report.employeeId))).map(report => {
     const employee = matched.find(item => String(item.userId) === String(report.employeeId));
-    return { ...updateDto(report, employee), staffUserId: String(employee.userId) };
+    return withStatuses({ ...updateDto(report, employee), staffUserId: String(employee.userId) });
   });
-  const rowsToReturn = daily ? [...storedRows, ...matched.filter(employee => !reports.some(report => String(report.employeeId) === String(employee.userId))).map(employee => ({ id: `missing-${employee.userId}-${from}`, staffUserId: String(employee.userId), employeeId: employee.employeeId, employeeName: employee.name, department: employee.department || "", workDate: from, morningUpdate: "", morningSubmittedAt: null, eveningUpdate: "", eveningSubmittedAt: null, createdAt: null, updatedAt: null, suggestions: [] }))] : storedRows;
+  const rowsToReturn = daily ? [...storedRows, ...matched.filter(employee => !reports.some(report => String(report.employeeId) === String(employee.userId))).map(employee => withStatuses({ id: `missing-${employee.userId}-${from}`, staffUserId: String(employee.userId), employeeId: employee.employeeId, employeeName: employee.name, department: employee.department || "", workDate: from, morningUpdate: "", morningSubmittedAt: null, eveningUpdate: "", eveningSubmittedAt: null, createdAt: null, updatedAt: null, suggestions: [] }))] : storedRows;
   rowsToReturn.sort((a, b) => b.workDate.localeCompare(a.workDate) || a.employeeName.localeCompare(b.employeeName));
   const rows = rowsToReturn.slice(skip, skip + limit);
   return {
     data: rows,
     pagination: { page, limit, total: rowsToReturn.length, pages: Math.max(1, Math.ceil(rowsToReturn.length / limit)) },
-    filters: { date: daily ? from : "", from, to, employeeId: employeeFilter },
+    employees: matched.map(employee => ({ id: String(employee.userId), staffUserId: String(employee.userId), employeeId: employee.employeeId || "", employeeName: employee.name || "", department: employee.department || "", designation: employee.designation || "" })),
+    departments,
+    submissionWindows: { morning: { enabled: Boolean(preferences.morningUpdateEnabled), endTime: preferences.morningUpdateEndTime || "" }, evening: { enabled: Boolean(preferences.eveningUpdateEnabled), endTime: preferences.eveningUpdateEndTime || "" } },
+    filters: { date: daily ? from : "", from, to, employeeId: employeeFilter, department: departmentFilter },
     timeZone
   };
 }

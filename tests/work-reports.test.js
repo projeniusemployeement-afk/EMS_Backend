@@ -203,10 +203,10 @@ test("Admin work report range returns stored dates and filters by selected emplo
   const userIds = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
   const employees = userIds.map((userId, index) => ({ userId, employeeId: `EMP-${index + 1}`, name: `Staff ${index + 1}`, department: "Operations", status: "Active" }));
   const reports = [
-    { _id: new mongoose.Types.ObjectId(), employeeId: userIds[0], workDate: "2026-11-02", morningUpdate: "Plan A", eveningUpdate: "Done A", suggestions: [] },
-    { _id: new mongoose.Types.ObjectId(), employeeId: userIds[1], workDate: "2026-11-03", morningUpdate: "Plan B", eveningUpdate: "Done B", suggestions: [] }
+    { _id: new mongoose.Types.ObjectId(), employeeId: userIds[0], workDate: "2026-11-02", morningUpdate: "Plan A", morningSubmittedAt: new Date("2026-11-02T04:30:00.000Z"), eveningUpdate: "Done A", eveningSubmittedAt: new Date("2026-11-02T12:30:00.000Z"), suggestions: [] },
+    { _id: new mongoose.Types.ObjectId(), employeeId: userIds[1], workDate: "2026-11-03", morningUpdate: "Plan B", morningSubmittedAt: new Date("2026-11-03T04:35:00.000Z"), suggestions: [] }
   ];
-  const UserModel = { find: filter => ({ select() { return this; }, lean: async () => filter.status === "active" ? userIds.map(_id => ({ _id })) : userIds.map((_id, index) => ({ _id, status: "active" })) }) };
+  const UserModel = { find: filter => ({ select() { return this; }, lean: async () => filter.status === "active" ? userIds.map(_id => ({ _id })) : userIds.map((_id, index) => ({ _id, status: "active" })) }), findOne: () => ({ select() { return this; }, lean: async () => ({ preferences: { morningUpdateEnabled: true, morningUpdateEndTime: "10:00", eveningUpdateEnabled: true, eveningUpdateEndTime: "18:00" } }) }) };
   const ReportModel = { find: filter => ({ sort() { return this; }, lean: async () => reports.filter(item => item.workDate >= filter.workDate.$gte && item.workDate <= filter.workDate.$lte) }) };
   const EmployeeModel = { find: () => ({ select() { return this; }, lean: async () => employees }) };
   const all = await getAdminWorkReports({ from: "2026-11-01", to: "2026-11-30", page: "1", limit: "100" }, "Asia/Kolkata", { UserModel, ReportModel, EmployeeModel });
@@ -216,6 +216,16 @@ test("Admin work report range returns stored dates and filters by selected emplo
   const one = await getAdminWorkReports({ from: "2026-11-01", to: "2026-11-30", employeeId: String(userIds[0]), page: "1", limit: "100" }, "Asia/Kolkata", { UserModel, ReportModel, EmployeeModel });
   assert.equal(one.data.length, 1);
   assert.equal(one.data[0].employeeId, "EMP-1");
+  assert.equal(all.employees.length, 2);
+  assert.deepEqual(all.departments, ["Operations"]);
+  assert.equal(all.data.find(row => row.employeeId === "EMP-1").morningSubmissionStatus, "Submitted");
+  assert.equal(all.data.find(row => row.employeeId === "EMP-2").morningSubmissionStatus, "Late Submitted");
+  const inDepartment = await getAdminWorkReports({ from: "2026-11-01", to: "2026-11-30", department: "Operations" }, "Asia/Kolkata", { UserModel, ReportModel, EmployeeModel });
+  assert.equal(inDepartment.data.length, 2);
+  const otherDepartment = await getAdminWorkReports({ from: "2026-11-01", to: "2026-11-30", department: "Sales" }, "Asia/Kolkata", { UserModel, ReportModel, EmployeeModel });
+  assert.equal(otherDepartment.employees.length, 0);
+  const departmentSearch = await getAdminWorkReports({ from: "2026-11-01", to: "2026-11-30", department: "Operations", search: "staff 2" }, "Asia/Kolkata", { UserModel, ReportModel, EmployeeModel });
+  assert.deepEqual(departmentSearch.employees.map(employee => employee.employeeId), ["EMP-2"]);
 });
 
 test("staff can mark only a suggestion in their own report as read", async () => {
