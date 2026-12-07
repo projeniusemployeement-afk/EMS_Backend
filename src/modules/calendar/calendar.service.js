@@ -2,6 +2,7 @@ import CalendarEvent from "./calendar.model.js";
 import User from "../users/users.model.js";
 import Notification from "../notifications/notifications.model.js";
 import mongoose from "mongoose";
+import { createHash } from "node:crypto";
 import { HttpError } from "../../shared/errors/AppError.js";
 import { dateField, enumField, optionalString, pagePermission, text } from "../../shared/utils/validators.js";
 import { pagination } from "../../shared/utils/pagination.js";
@@ -11,18 +12,38 @@ import { localDateTimeParts } from "../../shared/utils/dateTime.js";
 
 function audienceFilter(user) {
   if (user.role !== "staff") return {};
-  return { $or: [{ audience: { $in: ["All employees", "Staff", "Organization-wide"] } }, { audience: user.department }, { customAudience: user.department }, { audience: user.employeeId }, { customAudience: user.employeeId }] };
+  const identities = [user.department, user.employeeId].filter(Boolean).map(value => new RegExp(`^${String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"));
+  return { $or: [
+    { audience: { $in: ["All employees", "Staff", "Organization-wide"] } },
+    ...(identities.length ? [{ audience: { $ne: "Other", $in: identities } }, { audience: "Other", customAudience: { $in: identities } }] : [])
+  ] };
+}
+
+function eventSnapshot(event) {
+  return Object.fromEntries(["title", "description", "category", "customCategory", "startDate", "endDate", "startTime", "endTime", "allDay", "status", "audience", "customAudience", "scheduledAt"].map(key => [key, event[key] ?? null]));
+}
+
+function eventRevision(event) {
+  return createHash("sha256").update(JSON.stringify(eventSnapshot(event))).digest("hex").slice(0, 24);
 }
 
 export async function notifyEligibleStaff(event, revision, { UserModel = User, NotificationModel = Notification } = {}) {
   try {
     const staff = await UserModel.find({ role: "staff", status: "active" }).select("_id department employeeId").lean();
-    const common = ["All employees", "Staff", "Organization-wide"];
-    const recipients = staff.filter(user => common.includes(event.audience) || [user.department, user.employeeId].some(value => value && (event.audience === value || event.customAudience === value)));
+    const audience = String(event.audience || "").trim().toLocaleLowerCase();
+    const broadAudiences = new Set(["all employees", "staff", "organization-wide"]);
+    const selectedAudience = audience === "other" ? String(event.customAudience || "").trim().toLocaleLowerCase() : audience;
+    const recipients = staff.filter(user => broadAudiences.has(audience) || [user.department, user.employeeId].some(value => value && String(value).trim().toLocaleLowerCase() === selectedAudience));
+    const category = event.category === "Other" ? event.customCategory : event.category;
+    const eventDates = event.startDate === event.endDate ? event.startDate : `${event.startDate} – ${event.endDate}`;
+    const description = String(event.description || "").trim();
+    const action = revision === "cancelled" ? "has been cancelled" : revision === "published" ? "has been published" : "has been updated";
+    const body = [`${event.title} ${action}.`, `Category: ${category || "Event"}`, `Date: ${eventDates}`, ...(description ? [`Description: ${description}`] : [])].join("\n");
+    const title = revision === "cancelled" ? "Calendar event cancelled" : revision === "published" ? "New calendar event" : "Calendar event updated";
     for (const user of recipients) {
       const dedupeKey = `calendar:${user._id}:${event._id}:${revision}`;
       try {
-        await NotificationModel.create({ employeeId: user._id, title: revision === "published" ? "New calendar event" : "Calendar event updated", body: `${event.title} is ${revision === "published" ? "now published" : "updated"} for your audience.`, kind: "calendar", relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey });
+        await NotificationModel.create({ employeeId: user._id, title, body, kind: "calendar", relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey });
       } catch (error) { if (error?.code !== 11000) throw error; }
     }
   } catch (error) {
@@ -51,7 +72,7 @@ export async function getCalendarEvents(user, query) {
   if (user.role === "staff") filter.status = "Published";
   else if (query.status) {
     const status = String(query.status).toLowerCase();
-    filter.status = enumField(status.charAt(0).toUpperCase() + status.slice(1), "status", ["Draft", "Scheduled", "Published"]);
+    filter.status = enumField(status.charAt(0).toUpperCase() + status.slice(1), "status", ["Draft", "Scheduled", "Published", "Cancelled"]);
   }
   if (query.from || query.to) {
     filter.$and = [];
@@ -59,7 +80,7 @@ export async function getCalendarEvents(user, query) {
     if (query.to) filter.$and.push({ startDate: { $lte: dateField(query.to, "to") } });
   }
   const [data, total] = await Promise.all([CalendarEvent.find(filter).sort({ startDate: 1 }).skip(skip).limit(limit).lean(), CalendarEvent.countDocuments(filter)]);
-  return { data: data.map(item => ({ ...item, status: ({ draft: "Draft", scheduled: "Scheduled", published: "Published" })[String(item.status).toLowerCase()] || "Draft" })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
+  return { data: data.map(item => ({ ...item, status: ({ draft: "Draft", scheduled: "Scheduled", published: "Published", cancelled: "Cancelled" })[String(item.status).toLowerCase()] || "Draft" })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 
 export function eventInput(input, partial = false, { existingStartDate = "" } = {}) {
@@ -86,7 +107,7 @@ export function eventInput(input, partial = false, { existingStartDate = "" } = 
   set("startTime", timeField("start time"));
   set("endTime", timeField("end time"));
   set("allDay", value => { if (typeof value !== "boolean") throw new HttpError(400, "INVALID_FIELD", "allDay must be true or false."); return value; });
-  set("status", value => enumField(value || "Draft", "status", ["Draft", "Scheduled", "Published"]));
+  set("status", value => enumField(value || "Draft", "status", ["Draft", "Scheduled", "Published", "Cancelled"]));
   set("scheduledAt", value => {
     if (!value) return null;
     const date = new Date(value);
@@ -140,6 +161,9 @@ export async function updateCalendarEvent(user, eventId, input, { EventModel = C
   if (!event) throw new HttpError(404, "EVENT_NOT_FOUND", "Calendar event not found.");
   const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
   if (event.endDate < today) throw new HttpError(409, "PAST_EVENT_PROTECTED", "Past calendar events are read-only.");
+  const previousStatus = event.status;
+  const previousEvent = { ...(event.toObject?.() ?? event) };
+  const previousSnapshot = eventSnapshot(event);
   const updates = eventInput(input, true, { existingStartDate: event.startDate });
   const previousPublishedAt = event.publishedAt;
   Object.assign(event, eventInput({
@@ -148,21 +172,30 @@ export async function updateCalendarEvent(user, eventId, input, { EventModel = C
     allDay: event.allDay, status: event.status, audience: event.audience, customAudience: event.customAudience, scheduledAt: event.scheduledAt, ...updates
   }, false, { existingStartDate: event.startDate }));
   if (event.status === "Published" && previousPublishedAt) event.publishedAt = previousPublishedAt;
+  const changed = JSON.stringify(previousSnapshot) !== JSON.stringify(eventSnapshot(event));
   await event.save();
   await audit(user._id, "calendar.updated", "CalendarEvent", event._id, { status: event.status });
   const becamePublished = updates.status === "Published" && event.status === "Published" && previousPublishedAt == null;
   await notifyAdmin({ kind: "calendar", title: becamePublished ? "Calendar Event Published" : "Calendar Event Updated", body: becamePublished ? `${event.title} is now published to eligible employees.` : `${event.title} was updated.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:updated:${event.updatedAt.getTime()}` });
-  if (event.status === "Published") await notifyStaff(event, `updated:${event.updatedAt.getTime()}`);
+  if (event.status === "Published" && changed) {
+    const revision = previousStatus === "Published" ? `updated:${eventRevision(event)}` : `published:${eventRevision(event)}`;
+    await notifyStaff(event, revision);
+  }
+  if (updates.status === "Cancelled" && ["Published", "Cancelled"].includes(previousStatus)) {
+    const cancellationEvent = previousStatus === "Published" ? previousEvent : event;
+    await notifyStaff(cancellationEvent, "cancelled");
+  }
   return event;
 }
 
-export async function deleteCalendarEvent(user, eventId) {
+export async function deleteCalendarEvent(user, eventId, { EventModel = CalendarEvent, audit = writeAudit, notifyAdmin = notifyAdmins, notifyStaff = notifyEligibleStaff } = {}) {
   if (!mongoose.isValidObjectId(eventId)) throw new HttpError(400, "INVALID_ID", "Calendar event ID is invalid.");
-  const event = await CalendarEvent.findById(eventId);
+  const event = await EventModel.findById(eventId);
   if (!event) throw new HttpError(404, "EVENT_NOT_FOUND", "Calendar event not found.");
   const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
   if (event.endDate < today) throw new HttpError(409, "PAST_EVENT_PROTECTED", "Past calendar events cannot be deleted.");
   await event.deleteOne();
-  await writeAudit(user._id, "calendar.deleted", "CalendarEvent", event._id);
-  await notifyAdmins({ kind: "calendar", title: "Calendar Event Deleted", body: `${event.title} was removed from the shared calendar.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:deleted` });
+  await audit(user._id, "calendar.deleted", "CalendarEvent", event._id);
+  if (event.status === "Published") await notifyStaff(event, "cancelled");
+  await notifyAdmin({ kind: "calendar", title: "Calendar Event Deleted", body: `${event.title} was removed from the shared calendar.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:deleted` });
 }

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { eventInput, notifyEligibleStaff, updateCalendarEvent } from "../src/modules/calendar/calendar.service.js";
+import { deleteCalendarEvent, eventInput, notifyEligibleStaff, updateCalendarEvent } from "../src/modules/calendar/calendar.service.js";
 import { localDateTimeParts } from "../src/shared/utils/dateTime.js";
 import { calendarEventRequest } from "../../Admin-Portal/src/utils/calendarUtils.js";
+import { requirePermission, requireRoles } from "../src/shared/middleware/authentication.js";
 
 const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
 const shiftDate = (value, days) => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
@@ -19,6 +20,7 @@ test("calendar input preserves event fields and supports all publication statuse
   assert.equal(result.status, "Published");
   assert.ok(result.publishedAt instanceof Date);
   assert.equal(eventInput({ ...event, status: "Draft" }).status, "Draft");
+  assert.equal(eventInput({ ...event, status: "Cancelled" }).status, "Cancelled");
   assert.equal(eventInput({ ...event, status: "Scheduled", scheduledAt: new Date(Date.now() + 60000).toISOString() }).status, "Scheduled");
   assert.equal(eventInput({ ...event, audience: "Staff" }).audience, "Staff");
   assert.equal(eventInput({ ...event, audience: "Admins" }).audience, "Admins");
@@ -69,6 +71,28 @@ test("calendar creation accepts every editable field and stores optional custom 
 test("calendar input supports partial updates while validating submitted fields", () => {
   assert.deepEqual(eventInput({ status: "Draft" }, true), { status: "Draft", scheduledAt: null });
   assert.throws(() => eventInput({ status: "Pending" }, true), /status/);
+});
+
+test("calendar drafts do not trigger Staff notifications and unauthorized roles or permissions are rejected", async () => {
+  const { createCalendarEvent } = await import("../src/modules/calendar/calendar.service.js");
+  const user = { _id: "admin-id", role: "super_admin" };
+  const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
+  let staffNotified = false;
+  await createCalendarEvent(user, { title: "Draft holiday", category: "Holiday", startDate: today, endDate: today, status: "Draft", allDay: true, audience: "All employees" }, {
+    EventModel: { create: async input => ({ ...input, _id: "draft-id" }) }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async () => { staffNotified = true; }
+  });
+  assert.equal(staffNotified, false);
+  let publishedAudience;
+  await createCalendarEvent(user, { title: "Published holiday", category: "Holiday", startDate: today, endDate: today, status: "Published", allDay: true, audience: "Engineering" }, {
+    EventModel: { create: async input => ({ ...input, _id: "published-id" }) }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async savedEvent => { publishedAudience = savedEvent.audience; }
+  });
+  assert.equal(publishedAudience, "Engineering");
+  let roleError;
+  requireRoles("admin", "super_admin")({ user: { role: "staff" } }, {}, error => { roleError = error; });
+  assert.equal(roleError.status, 403);
+  let permissionError;
+  requirePermission("calendar")({ user: { role: "admin", permissions: { calendar: false } } }, {}, error => { permissionError = error; });
+  assert.equal(permissionError.status, 403);
 });
 
 test("calendar updates reject invalid IDs and persist edits to the selected event", async () => {
@@ -139,9 +163,85 @@ test("calendar publication notifications go only to eligible active staff with d
     UserModel: { find: filter => ({ select: () => ({ lean: async () => { assert.deepEqual(filter, { role: "staff", status: "active" }); return [eligible, other]; } }) }) },
     NotificationModel: { create: async notification => sent.push(notification) }
   };
-  await notifyEligibleStaff({ _id: "event-1", title: "Design review", audience: "Design", customAudience: "" }, "published", deps);
+  await notifyEligibleStaff({ _id: "event-1", title: "Design review", description: "Bring the quarterly plan.", category: "Company", startDate: "2027-01-12", endDate: "2027-01-13", audience: "Design", customAudience: "" }, "published", deps);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].employeeId, eligible._id);
   assert.equal(sent[0].kind, "calendar");
   assert.equal(sent[0].dedupeKey, "calendar:staff-1:event-1:published");
+  assert.match(sent[0].body, /Category: Company/);
+  assert.match(sent[0].body, /Date: 2027-01-12 – 2027-01-13/);
+  assert.match(sent[0].body, /quarterly plan/);
+  assert.equal(sent[0].actionUrl, "/calendar");
+});
+
+test("calendar audience matching includes all eligible Staff accounts and isolates specific audiences", async () => {
+  const users = [
+    { _id: "active-design", role: "staff", status: "active", department: "Design", employeeId: "EMP-1" },
+    { _id: "active-finance", role: "staff", status: "active", department: "Finance", employeeId: "EMP-2" }
+  ];
+  const sent = [];
+  const deps = {
+    UserModel: { find: filter => ({ select: fields => ({ lean: async () => { assert.deepEqual(filter, { role: "staff", status: "active" }); assert.match(fields, /employeeId/); return users; } }) }) },
+    NotificationModel: { create: async item => { sent.push(item); } }
+  };
+  const base = { _id: "event-2", title: "Event", description: "", category: "Holiday", startDate: "2027-01-12", endDate: "2027-01-12", customAudience: "" };
+  await notifyEligibleStaff({ ...base, audience: "All employees" }, "published", deps);
+  assert.deepEqual(sent.splice(0).map(item => item.employeeId).sort(), ["active-design", "active-finance"]);
+  await notifyEligibleStaff({ ...base, audience: "Finance" }, "updated:1", deps);
+  assert.deepEqual(sent.splice(0).map(item => item.employeeId), ["active-finance"]);
+  await notifyEligibleStaff({ ...base, audience: "design" }, "updated:case", deps);
+  assert.deepEqual(sent.splice(0).map(item => item.employeeId), ["active-design"]);
+  await notifyEligibleStaff({ ...base, audience: "EMP-1" }, "updated:2", deps);
+  assert.deepEqual(sent.splice(0).map(item => item.employeeId), ["active-design"]);
+  await notifyEligibleStaff({ ...base, audience: "Other", customAudience: "Finance" }, "updated:3", deps);
+  assert.deepEqual(sent.splice(0).map(item => item.employeeId), ["active-finance"]);
+});
+
+test("calendar update and cancellation notifications carry event details and dedupe retries", async () => {
+  const users = [{ _id: "staff-user", department: "Design", employeeId: "EMP-1" }];
+  const saved = new Map();
+  const deps = {
+    UserModel: { find: () => ({ select: () => ({ lean: async () => users }) }) },
+    NotificationModel: { create: async item => { if (saved.has(item.dedupeKey)) { const error = new Error("duplicate"); error.code = 11000; throw error; } saved.set(item.dedupeKey, item); } }
+  };
+  const event = { _id: "event-3", title: "Founders Day", category: "Holiday", startDate: "2027-01-20", endDate: "2027-01-21", description: "Office closed", audience: "Design", customAudience: "" };
+  await notifyEligibleStaff(event, "updated:revision-1", deps);
+  await notifyEligibleStaff(event, "updated:revision-1", deps);
+  await notifyEligibleStaff(event, "cancelled", deps);
+  await notifyEligibleStaff(event, "cancelled", deps);
+  assert.equal(saved.size, 2);
+  const updateNotice = saved.get("calendar:staff-user:event-3:updated:revision-1");
+  const cancellation = saved.get("calendar:staff-user:event-3:cancelled");
+  assert.equal(updateNotice.title, "Calendar event updated");
+  assert.match(updateNotice.body, /Founders Day has been updated/);
+  assert.match(cancellation.body, /Founders Day has been cancelled/);
+  assert.match(cancellation.body, /2027-01-20 – 2027-01-21/);
+});
+
+test("published event updates notify the new selected audience and cancellation notifies the previously published audience once", async () => {
+  const { default: mongoose } = await import("mongoose");
+  const id = new mongoose.Types.ObjectId();
+  const stored = { _id: id, title: "Published event", description: "Details", category: "Company", customCategory: "", startDate: shiftDate(today, 2), endDate: shiftDate(today, 2), startTime: "10:00", endTime: "11:00", allDay: false, status: "Published", audience: "Design", customAudience: "", scheduledAt: null, publishedAt: new Date(), createdBy: "creator", updatedAt: new Date(), async save() { this.updatedAt = new Date(); } };
+  const notifications = [];
+  const deps = { EventModel: { findById: async () => stored }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async (event, revision) => notifications.push({ audience: event.audience, revision, title: event.title }) };
+  await updateCalendarEvent({ _id: "admin" }, String(id), { audience: "Finance", title: "Updated event" }, deps);
+  assert.equal(notifications[0].audience, "Finance");
+  assert.match(notifications[0].revision, /^updated:/);
+  assert.equal(notifications[0].title, "Updated event");
+  await updateCalendarEvent({ _id: "admin" }, String(id), { status: "Cancelled" }, deps);
+  assert.deepEqual(notifications[1], { audience: "Finance", revision: "cancelled", title: "Updated event" });
+  assert.equal(stored.status, "Cancelled");
+});
+
+test("published event deletion sends an idempotent cancellation notice; drafts do not", async () => {
+  const { default: mongoose } = await import("mongoose");
+  const publishedId = new mongoose.Types.ObjectId();
+  const draftId = new mongoose.Types.ObjectId();
+  const makeEvent = (id, status) => ({ _id: id, title: "Event", endDate: shiftDate(today, 2), status, async deleteOne() { this.deleted = true; } });
+  const events = new Map([[String(publishedId), makeEvent(publishedId, "Published")], [String(draftId), makeEvent(draftId, "Draft")]]);
+  const sent = [];
+  const deps = { EventModel: { findById: async id => events.get(String(id)) || null }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async (event, revision) => { sent.push({ id: String(event._id), revision }); } };
+  await deleteCalendarEvent({ _id: "admin" }, String(publishedId), deps);
+  await deleteCalendarEvent({ _id: "admin" }, String(draftId), deps);
+  assert.deepEqual(sent, [{ id: String(publishedId), revision: "cancelled" }]);
 });

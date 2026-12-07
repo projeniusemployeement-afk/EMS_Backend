@@ -10,7 +10,7 @@ const CalendarEventSchema = new mongoose.Schema({
   startTime: { type: String, default: "" },
   endTime: { type: String, default: "" },
   allDay: { type: Boolean, default: false },
-  status: { type: String, enum: ["Draft", "Scheduled", "Published"], default: "Draft" },
+  status: { type: String, enum: ["Draft", "Scheduled", "Published", "Cancelled"], default: "Draft" },
   audience: { type: String, default: "All employees", trim: true, maxlength: 120 },
   customAudience: { type: String, default: "", trim: true, maxlength: 120 },
   scheduledAt: { type: Date, default: null },
