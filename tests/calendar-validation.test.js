@@ -233,6 +233,26 @@ test("published event updates notify the new selected audience and cancellation 
   assert.equal(stored.status, "Cancelled");
 });
 
+test("published event edits preserve publishedAt and reject client submitted protected fields", async () => {
+  const { default: mongoose } = await import("mongoose");
+  const id = new mongoose.Types.ObjectId();
+  const publishedAt = new Date("2026-11-15T09:00:00.000Z");
+  const stored = { _id: id, title: "Town hall", description: "Details", category: "Company", customCategory: "", startDate: shiftDate(today, 2), endDate: shiftDate(today, 2), startTime: "10:30", endTime: "19:00", allDay: false, status: "Published", audience: "Design", customAudience: "", scheduledAt: null, publishedAt, createdBy: "creator", createdAt: new Date("2026-11-01T00:00:00.000Z"), updatedAt: new Date(), async save() { this.updatedAt = new Date(); } };
+  const deps = { EventModel: { findById: async () => stored }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async () => {} };
+
+  await updateCalendarEvent({ _id: "admin" }, String(id), { title: "Town hall updated", startTime: "10:30", endTime: "19:00", audience: "Finance", description: "New details" }, deps);
+  assert.equal(stored.title, "Town hall updated");
+  assert.equal(stored.startDate, shiftDate(today, 2));
+  assert.equal(stored.endDate, shiftDate(today, 2));
+  assert.equal(stored.startTime, "10:30");
+  assert.equal(stored.endTime, "19:00");
+  assert.equal(stored.audience, "Finance");
+  assert.equal(stored.description, "New details");
+  assert.equal(stored.publishedAt, publishedAt);
+  assert.equal(stored.createdBy, "creator");
+  assert.throws(() => eventInput({ title: "Updated", publishedAt }), /Unknown or protected event fields were submitted: publishedAt/);
+});
+
 test("published event deletion sends an idempotent cancellation notice; drafts do not", async () => {
   const { default: mongoose } = await import("mongoose");
   const publishedId = new mongoose.Types.ObjectId();

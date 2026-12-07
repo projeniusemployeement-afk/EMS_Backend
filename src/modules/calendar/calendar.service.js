@@ -126,7 +126,10 @@ export function eventInput(input, partial = false, { existingStartDate = "" } = 
   if (result.audience === "Other" && !result.customAudience?.trim() && (!partial || "audience" in input || "customAudience" in input)) throw new HttpError(400, "CUSTOM_AUDIENCE_REQUIRED", "Enter a custom audience when Other is selected.");
   if (result.status === "Scheduled" && (!result.scheduledAt || result.scheduledAt <= new Date())) throw new HttpError(400, "INVALID_SCHEDULE", "Scheduled publication must be in the future.");
   if (result.status && result.status !== "Scheduled") result.scheduledAt = null;
-  if (result.status === "Published") result.publishedAt = new Date();
+  // publishedAt is server-managed metadata. Only add it while validating a
+  // create/full event; partial update validation must remain an editable-field
+  // patch and must not feed generated metadata into the strict full validator.
+  if (!partial && result.status === "Published") result.publishedAt = new Date();
   if (result.startDate && result.endDate && result.endDate < result.startDate) throw new HttpError(400, "INVALID_RANGE", "Event end date must not precede its start date.");
   const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
   if (result.startDate && result.startDate < today) throw new HttpError(400, "PAST_EVENT_DATE", "Events cannot be created for past dates. Please select today or a future date.");
