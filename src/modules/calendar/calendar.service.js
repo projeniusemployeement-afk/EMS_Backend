@@ -65,7 +65,12 @@ export async function getCalendarEvents(user, query) {
 export function eventInput(input, partial = false, { existingStartDate = "" } = {}) {
   const result = {};
   const fields = ["title", "description", "category", "customCategory", "startDate", "endDate", "startTime", "endTime", "allDay", "status", "audience", "customAudience", "scheduledAt"];
-  if (Object.keys(input).some(key => !fields.includes(key))) throw new HttpError(400, "INVALID_FIELD", "Unknown or protected event fields were submitted.");
+  const rejectedFields = Object.keys(input).filter(key => !fields.includes(key));
+  if (rejectedFields.length) {
+    const safeNames = rejectedFields.slice(0, 20).map(key => /^[A-Za-z_$][\w$.-]{0,63}$/.test(key) ? key : "<nonstandard field name>");
+    const remaining = rejectedFields.length > safeNames.length ? ` and ${rejectedFields.length - safeNames.length} more` : "";
+    throw new HttpError(400, "INVALID_FIELD", `Unknown or protected event fields were submitted: ${safeNames.join(", ")}${remaining}.`);
+  }
   const set = (key, fn) => { if (!partial || key in input) result[key] = fn(input[key]); };
   set("title", value => text(value, "title", { max: 160 }));
   set("description", value => optionalString(value, "description", 5000));

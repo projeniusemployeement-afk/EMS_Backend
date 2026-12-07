@@ -103,8 +103,32 @@ test("calendar updates reject invalid IDs and persist edits to the selected even
   assert.equal(stored.allDay, true);
   assert.equal(stored.createdBy, "original-creator");
   assert.equal(stored.createdAt, "original-created");
-  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "No", createdBy: "attacker" }, deps), error => error.code === "INVALID_FIELD");
-  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "No", unknownField: true }, deps), error => error.code === "INVALID_FIELD");
+  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "No", createdBy: "attacker" }, deps), error => error.code === "INVALID_FIELD" && /createdBy/.test(error.message));
+  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "No", unknownField: true }, deps), error => error.code === "INVALID_FIELD" && /unknownField/.test(error.message));
+});
+
+test("calendar update service supports title-only, date-only, category/audience, and description/all-day edits", async () => {
+  const { default: mongoose } = await import("mongoose");
+  const id = new mongoose.Types.ObjectId();
+  const stored = {
+    _id: id, title: "Before", description: "", category: "Company", customCategory: "",
+    startDate: shiftDate(today, 2), endDate: shiftDate(today, 2), startTime: "10:00", endTime: "11:00",
+    allDay: false, status: "Draft", audience: "All employees", customAudience: "", scheduledAt: null, publishedAt: null,
+    createdBy: "creator", createdAt: "created", updatedAt: new Date(), async save() { this.updatedAt = new Date(); }
+  };
+  const deps = { EventModel: { findById: async value => String(value) === String(id) ? stored : null }, audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async () => {} };
+  const cases = [
+    [{ title: "Title only" }, () => assert.equal(stored.title, "Title only")],
+    [{ startDate: shiftDate(today, 3), endDate: shiftDate(today, 4) }, () => { assert.equal(stored.startDate, shiftDate(today, 3)); assert.equal(stored.endDate, shiftDate(today, 4)); }],
+    [{ category: "Meeting", audience: "Engineering" }, () => { assert.equal(stored.category, "Meeting"); assert.equal(stored.audience, "Engineering"); }],
+    [{ description: "Details", allDay: true }, () => { assert.equal(stored.description, "Details"); assert.equal(stored.allDay, true); }]
+  ];
+  for (const [body, verify] of cases) {
+    await updateCalendarEvent({ _id: "admin" }, String(id), body, deps);
+    verify();
+  }
+  assert.equal(stored.createdBy, "creator");
+  assert.equal(stored.createdAt, "created");
 });
 
 test("calendar publication notifications go only to eligible active staff with dedupe keys", async () => {
