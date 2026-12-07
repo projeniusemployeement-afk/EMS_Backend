@@ -129,9 +129,9 @@ export async function createCalendarEvent(user, input, { requestKey = "", EventM
   return { event, created: true };
 }
 
-export async function updateCalendarEvent(user, eventId, input) {
+export async function updateCalendarEvent(user, eventId, input, { EventModel = CalendarEvent, audit = writeAudit, notifyAdmin = notifyAdmins, notifyStaff = notifyEligibleStaff } = {}) {
   if (!mongoose.isValidObjectId(eventId)) throw new HttpError(400, "INVALID_ID", "Calendar event ID is invalid.");
-  const event = await CalendarEvent.findById(eventId);
+  const event = await EventModel.findById(eventId);
   if (!event) throw new HttpError(404, "EVENT_NOT_FOUND", "Calendar event not found.");
   const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
   if (event.endDate < today) throw new HttpError(409, "PAST_EVENT_PROTECTED", "Past calendar events are read-only.");
@@ -144,10 +144,10 @@ export async function updateCalendarEvent(user, eventId, input) {
   }, false, { existingStartDate: event.startDate }));
   if (event.status === "Published" && previousPublishedAt) event.publishedAt = previousPublishedAt;
   await event.save();
-  await writeAudit(user._id, "calendar.updated", "CalendarEvent", event._id, { status: event.status });
+  await audit(user._id, "calendar.updated", "CalendarEvent", event._id, { status: event.status });
   const becamePublished = updates.status === "Published" && event.status === "Published" && previousPublishedAt == null;
-  await notifyAdmins({ kind: "calendar", title: becamePublished ? "Calendar Event Published" : "Calendar Event Updated", body: becamePublished ? `${event.title} is now published to eligible employees.` : `${event.title} was updated.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:updated:${event.updatedAt.getTime()}` });
-  if (event.status === "Published") await notifyEligibleStaff(event, `updated:${event.updatedAt.getTime()}`);
+  await notifyAdmin({ kind: "calendar", title: becamePublished ? "Calendar Event Published" : "Calendar Event Updated", body: becamePublished ? `${event.title} is now published to eligible employees.` : `${event.title} was updated.`, relatedEntityId: event._id, relatedEntityType: "CalendarEvent", actionUrl: "/calendar", dedupeKey: `calendar:${event._id}:updated:${event.updatedAt.getTime()}` });
+  if (event.status === "Published") await notifyStaff(event, `updated:${event.updatedAt.getTime()}`);
   return event;
 }
 

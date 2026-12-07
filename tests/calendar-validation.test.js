@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { eventInput, notifyEligibleStaff } from "../src/modules/calendar/calendar.service.js";
+import { eventInput, notifyEligibleStaff, updateCalendarEvent } from "../src/modules/calendar/calendar.service.js";
 import { localDateTimeParts } from "../src/shared/utils/dateTime.js";
 
 const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
@@ -68,6 +68,26 @@ test("calendar creation accepts every editable field and stores optional custom 
 test("calendar input supports partial updates while validating submitted fields", () => {
   assert.deepEqual(eventInput({ status: "Draft" }, true), { status: "Draft", scheduledAt: null });
   assert.throws(() => eventInput({ status: "Pending" }, true), /status/);
+});
+
+test("calendar updates reject invalid IDs and persist edits to the selected event", async () => {
+  const { default: mongoose } = await import("mongoose");
+  const id = new mongoose.Types.ObjectId();
+  const stored = {
+    _id: id, title: "Before", description: "", category: "Company", customCategory: "",
+    startDate: shiftDate(today, 1), endDate: shiftDate(today, 1), startTime: "10:00", endTime: "11:00",
+    allDay: false, status: "Draft", audience: "All employees", customAudience: "", scheduledAt: null,
+    publishedAt: null, updatedAt: new Date(), async save() { this.updatedAt = new Date(); }
+  };
+  const savedIds = [];
+  const deps = {
+    EventModel: { findById: async eventId => { savedIds.push(String(eventId)); return String(eventId) === String(id) ? stored : null; } },
+    audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async () => {}
+  };
+  await assert.rejects(updateCalendarEvent({ _id: "admin" }, "not-an-id", { title: "Changed" }, deps), error => error.code === "INVALID_ID");
+  await updateCalendarEvent({ _id: "admin" }, String(id), { title: "After" }, deps);
+  assert.deepEqual(savedIds, [String(id)]);
+  assert.equal(stored.title, "After");
 });
 
 test("calendar publication notifications go only to eligible active staff with dedupe keys", async () => {

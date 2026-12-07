@@ -9,6 +9,6 @@ export function createCorsMiddleware(config) {
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "X-CSRF-Token", "X-Portal"]
+    allowedHeaders: ["Content-Type", "X-CSRF-Token", "X-Portal", "Idempotency-Key"]
   });
 }
