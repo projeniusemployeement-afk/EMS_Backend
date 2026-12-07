@@ -12,7 +12,7 @@ test("monthly working-day configuration calculates its total and updates one mon
       return valueQuery({ year: 2027, month: 3, workingDates: update.$set.workingDates, totalWorkingDays: update.$set.totalWorkingDays, createdAt: new Date("2027-01-01"), updatedAt: new Date("2027-01-02") });
     }
   };
-  const result = await saveMonthlyWorkingDays({ _id: "admin-id", role: "super_admin" }, "2027-03", { workingDates: ["2027-03-31", "2027-03-02"] }, { WorkingDaysModel });
+  const result = await saveMonthlyWorkingDays({ _id: "admin-id", role: "super_admin" }, "2027-03", { workingDates: ["2027-03-31", "2027-03-02"] }, { WorkingDaysModel, CalendarModel: { find: () => valueQuery([]) } });
   assert.equal(result.totalWorkingDays, 2);
   assert.deepEqual(result.workingDates, ["2027-03-02", "2027-03-31"]);
   assert.deepEqual(captured.filter, { year: 2027, month: 3 });

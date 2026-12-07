@@ -26,13 +26,13 @@ function datesInMonth(monthKey) {
 }
 
 function holidayDatesForMonth(events, monthKey) {
-  const dates = [];
+  const dates = new Map();
   for (const event of events) {
     for (const date of datesInMonth(monthKey)) {
-      if (event.startDate <= date && event.endDate >= date) dates.push({ date, title: event.title });
+      if (event.startDate <= date && event.endDate >= date && !dates.has(date)) dates.set(date, { date, title: event.title });
     }
   }
-  return dates;
+  return [...dates.values()];
 }
 
 export async function getMonthlyWorkingDays(user, monthInput, models = {}) {
@@ -88,6 +88,11 @@ export async function saveMonthlyWorkingDays(user, monthInput, input, models = {
   const dates = input.workingDates;
   if (dates.some(date => typeof date !== "string" || !allowedDates.has(date))) throw new HttpError(400, "INVALID_WORKING_DATE", "Every selected date must be valid and belong to the selected month.");
   if (new Set(dates).size !== dates.length) throw new HttpError(400, "DUPLICATE_WORKING_DATE", "A working date can be selected only once.");
+  const CalendarModel = models.CalendarModel || CalendarEvent;
+  const monthEnd = datesInMonth(monthKey).at(-1);
+  const holidays = await CalendarModel.find({ status: "Published", category: "Holiday", startDate: { $lte: monthEnd }, endDate: { $gte: `${monthKey}-01` } }).select("title startDate endDate").lean();
+  const publishedHolidayDates = new Set(holidayDatesForMonth(holidays, monthKey).map(item => item.date));
+  if (dates.some(date => publishedHolidayDates.has(date))) throw new HttpError(400, "PUBLISHED_HOLIDAY_WORKING_DATE", "Published holiday dates cannot be selected as working days.");
   const workingDates = [...dates].sort();
   const WorkingDaysModel = models.WorkingDaysModel || MonthlyWorkingDays;
   let configuration;
