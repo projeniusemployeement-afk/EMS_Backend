@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { eventInput, notifyEligibleStaff, updateCalendarEvent } from "../src/modules/calendar/calendar.service.js";
 import { localDateTimeParts } from "../src/shared/utils/dateTime.js";
+import { calendarEventRequest } from "../../Admin-Portal/src/utils/calendarUtils.js";
 
 const today = localDateTimeParts(new Date(), "Asia/Kolkata").date;
 const shiftDate = (value, days) => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
@@ -77,7 +78,7 @@ test("calendar updates reject invalid IDs and persist edits to the selected even
     _id: id, title: "Before", description: "", category: "Company", customCategory: "",
     startDate: shiftDate(today, 1), endDate: shiftDate(today, 1), startTime: "10:00", endTime: "11:00",
     allDay: false, status: "Draft", audience: "All employees", customAudience: "", scheduledAt: null,
-    publishedAt: null, updatedAt: new Date(), async save() { this.updatedAt = new Date(); }
+    publishedAt: null, createdBy: "original-creator", createdAt: "original-created", updatedAt: new Date(), async save() { this.updatedAt = new Date(); }
   };
   const savedIds = [];
   const deps = {
@@ -85,9 +86,25 @@ test("calendar updates reject invalid IDs and persist edits to the selected even
     audit: async () => {}, notifyAdmin: async () => {}, notifyStaff: async () => {}
   };
   await assert.rejects(updateCalendarEvent({ _id: "admin" }, "not-an-id", { title: "Changed" }, deps), error => error.code === "INVALID_ID");
-  await updateCalendarEvent({ _id: "admin" }, String(id), { title: "After" }, deps);
+  const request = calendarEventRequest({ _id: String(id), id: String(id), title: "After", description: "Updated details", category: "Other", customCategory: "Town hall", startDate: shiftDate(today, 2), endDate: shiftDate(today, 3), startTime: "", endTime: "", allDay: true, status: "Draft", audience: "Other", customAudience: "Design", scheduledAt: null, createdBy: "protected-owner", createdAt: "protected-created", updatedAt: "protected-updated", publishedAt: "protected-published" });
+  assert.equal(request.method, "PATCH");
+  assert.equal(request.path, `/calendar/${id}`);
+  assert.equal(Object.hasOwn(request.body, "id"), false);
+  assert.doesNotThrow(() => eventInput(request.body));
+  await updateCalendarEvent({ _id: "admin" }, String(id), request.body, deps);
   assert.deepEqual(savedIds, [String(id)]);
   assert.equal(stored.title, "After");
+  assert.equal(stored.description, "Updated details");
+  assert.equal(stored.category, "Other");
+  assert.equal(stored.startDate, shiftDate(today, 2));
+  assert.equal(stored.endDate, shiftDate(today, 3));
+  assert.equal(stored.audience, "Other");
+  assert.equal(stored.status, "Draft");
+  assert.equal(stored.allDay, true);
+  assert.equal(stored.createdBy, "original-creator");
+  assert.equal(stored.createdAt, "original-created");
+  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "No", createdBy: "attacker" }, deps), error => error.code === "INVALID_FIELD");
+  await assert.rejects(updateCalendarEvent({ _id: "admin" }, String(id), { title: "No", unknownField: true }, deps), error => error.code === "INVALID_FIELD");
 });
 
 test("calendar publication notifications go only to eligible active staff with dedupe keys", async () => {
