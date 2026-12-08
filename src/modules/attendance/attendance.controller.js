@@ -216,24 +216,50 @@ export const attendanceCorrectionHistory = asyncHandler(async (request, response
 
 export const listAttendanceAuditHistory = asyncHandler(async (request, response) => {
   validateAttendanceRange(request.query);
+  validateAttendanceRange({ from: request.query.modifiedFrom, to: request.query.modifiedTo });
   const { page, limit, skip } = pagination(request.query);
   const filter = {};
+  const and = [];
   if (request.query.from || request.query.to) {
     const range = {};
     if (request.query.from) range.$gte = dateField(request.query.from, "from");
     if (request.query.to) range.$lte = dateField(request.query.to, "to");
-    filter.$or = [{ workDate: range }, { workDate: { $exists: false }, "previousValues.date": range }];
+    and.push({ $or: [{ workDate: range }, { workDate: { $exists: false }, "previousValues.date": range }] });
   }
-  if (request.query.employeeId) filter.employeeId = String(request.query.employeeId).trim();
+  if (request.query.modifiedFrom || request.query.modifiedTo) {
+    const modified = {};
+    if (request.query.modifiedFrom) modified.$gte = new Date(`${dateField(request.query.modifiedFrom, "modifiedFrom")}T00:00:00.000Z`);
+    if (request.query.modifiedTo) modified.$lte = new Date(`${dateField(request.query.modifiedTo, "modifiedTo")}T23:59:59.999Z`);
+    and.push({ modifiedAt: modified });
+  }
+  if (request.query.asOf) {
+    const asOf = new Date(request.query.asOf);
+    if (!Number.isFinite(asOf.valueOf())) throw new HttpError(400, "INVALID_AUDIT_SNAPSHOT", "The audit snapshot timestamp is invalid.");
+    and.push({ modifiedAt: { $lte: asOf } });
+  }
+  const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (request.query.employeeSearch) {
+    const expression = new RegExp(escapeRegex(String(request.query.employeeSearch).trim()), "i");
+    and.push({ $or: [{ employeeId: expression }, { employeeName: expression }] });
+  } else if (request.query.employeeId) filter.employeeId = String(request.query.employeeId).trim();
+  if (request.query.adminSearch) {
+    const search = String(request.query.adminSearch).trim();
+    const expression = new RegExp(escapeRegex(search), "i");
+    const matchingAdmins = await User.find({ $or: [{ name: expression }, { employeeId: expression }], role: { $in: ["admin", "super_admin"] } }).select("_id").lean();
+    const adminIds = matchingAdmins.map(item => item._id);
+    if (mongoose.Types.ObjectId.isValid(search)) adminIds.push(search);
+    and.push({ $or: [{ adminName: expression }, { adminId: { $in: adminIds } }] });
+  }
   if (request.query.adminId) {
     if (mongoose.Types.ObjectId.isValid(request.query.adminId)) filter.adminId = request.query.adminId;
     else {
-      const loginId = String(request.query.adminId).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const loginId = escapeRegex(String(request.query.adminId).trim());
       const admin = await User.findOne({ employeeId: { $regex: `^${loginId}$`, $options: "i" }, role: { $in: ["admin", "super_admin"] } }).select("_id").lean();
       filter.adminId = admin?._id || null;
     }
   }
   if (request.query.action) filter.action = String(request.query.action).trim();
+  if (and.length) filter.$and = and;
   const [items, total, oldest] = await Promise.all([
     AttendanceCorrectionAudit.find(filter).sort({ modifiedAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
     AttendanceCorrectionAudit.countDocuments(filter),
