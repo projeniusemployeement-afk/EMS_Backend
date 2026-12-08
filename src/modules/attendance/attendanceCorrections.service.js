@@ -42,6 +42,10 @@ export async function applyAttendanceCorrection({ attendanceId, input, admin, ti
   const previousAdminEditedAt = record.adminEditedAt || null;
   const previousAdminEditedBy = record.adminEditedBy || null;
   const nextDate = input.date !== undefined ? dateField(input.date, "attendance date") : record.workDate;
+  if (nextDate !== record.workDate) {
+    const duplicate = await AttendanceModel.exists({ employeeId: record.employeeId, workDate: nextDate, _id: { $ne: record._id } });
+    if (duplicate) throw new HttpError(409, "ATTENDANCE_DATE_CONFLICT", "This employee already has an attendance record for that date.");
+  }
   const nextCheckIn = input.checkIn !== undefined ? String(input.checkIn).trim() : record.checkInTime || "";
   const nextCheckOut = input.checkOut !== undefined ? String(input.checkOut).trim() : record.checkOutTime || "";
   const nextStatus = input.status !== undefined ? input.status : (nextCheckIn ? null : record.status);
