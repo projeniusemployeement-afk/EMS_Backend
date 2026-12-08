@@ -17,7 +17,9 @@ export function createSessionMiddleware(config) {
     resave: false,
     saveUninitialized: false,
     rolling: true,
-    cookie: { httpOnly: true, secure: config.secureCookie, sameSite: config.sameSite, maxAge: SESSION_TTL_SECONDS * 1000, path: "/" }
+    // A browser-session cookie is intentionally used; Mongo still enforces the
+    // eight-hour server-side expiry and sessionVersion supports revocation.
+    cookie: { httpOnly: true, secure: config.secureCookie, sameSite: config.sameSite, path: "/" }
   };
   const admin = session({ ...common, name: "projenius.admin.sid" });
   const staff = session({ ...common, name: "projenius.staff.sid" });

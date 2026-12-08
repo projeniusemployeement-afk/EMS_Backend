@@ -32,6 +32,8 @@ export const login = asyncHandler(async (request, response) => {
   const matches = user ? await bcrypt.compare(inputPassword, user.passwordHash) : await bcrypt.compare(inputPassword, "$2b$12$C6UzMDM.H6dfI/f/IKcEe.5f7Q0bz9D0DJzQ0C7AKqLzvLQJYAj7K");
   const portalAllowed = user && portalAllowsRole(portal, user.role);
   if (!user || !matches || user.status !== "active" || !portalAllowed) throw new HttpError(401, "LOGIN_FAILED", "The login ID or password is incorrect.");
+  user.lastLoginAt = new Date();
+  await user.save();
   const csrfToken = await createAuthenticatedSession(request, user);
   if (portal === "staff") {
     const employee = await Employee.findOne({ userId: user._id }).lean();

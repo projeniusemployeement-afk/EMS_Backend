@@ -149,3 +149,31 @@ test("password reset payload accepts a strong matching password and rejects unsa
   assert.throws(() => validatePasswordResetBody({ password: "weak", confirmPassword: "weak" }), error => error.code === "WEAK_PASSWORD");
   assert.throws(() => validatePasswordResetBody({ ...valid, role: "super_admin" }), error => error.code === "INVALID_FIELD");
 });
+
+test("permission audit records include before and after grants and skip unchanged updates", async () => {
+  const { changePermissions } = await import("../src/modules/users/users.service.js");
+  const events = [];
+  const audit = async (...event) => events.push(event);
+  const target = { _id: "admin-1", role: "admin", permissions: { dashboard: true }, async save() {} };
+  const actor = { _id: "super-1", role: "super_admin" };
+  await changePermissions(target, { permissions: { dashboard: true } }, actor, audit);
+  assert.equal(events.length, 0);
+  const nextTarget = { _id: "admin-2", role: "admin", permissions: { dashboard: true }, async save() {} };
+  await changePermissions(nextTarget, { permissions: { dashboard: false, reports: true } }, actor, audit);
+  assert.deepEqual(events[0][4], { previousPermissions: { dashboard: true }, permissions: { dashboard: false, reports: true } });
+});
+
+test("status change audits deactivation and reactivation and avoids duplicate no-op entries", async () => {
+  const { changeUserStatus } = await import("../src/modules/users/users.service.js");
+  const events = [];
+  const target = { _id: "staff-1", role: "staff", status: "active", sessionVersion: 0, async save() {} };
+  const actor = { _id: "super-1", role: "super_admin" };
+  const audit = async (...event) => events.push(event);
+  const updateEmployee = async () => {};
+  await changeUserStatus(target, "inactive", actor, { audit, updateEmployee });
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0][4], { previousStatus: "active", status: "inactive", transition: "deactivated" });
+  await changeUserStatus(target, "inactive", actor, { audit, updateEmployee });
+  assert.equal(events.length, 1);
+  assert.equal(target.status, "inactive");
+});

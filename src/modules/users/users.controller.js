@@ -5,6 +5,7 @@ import { HttpError } from "../../shared/errors/AppError.js";
 import { identifier, text, validEmail, enumField, dateField, optionalString, password } from "../../shared/utils/validators.js";
 import { pagination } from "../../shared/utils/pagination.js";
 import { changePermissions, changeUserStatus, createUser, publicUser, reserveAccountIdentity, resetPassword } from "./users.service.js";
+import AuditLog from "../audit-logs/auditLogs.model.js";
 import { writeAudit } from "../audit-logs/auditLogs.service.js";
 import { validateAccountBody, validateEmployeeAccountBody, validatePasswordResetBody } from "./users.validation.js";
 import { notifyAdmins } from "../notifications/adminNotifications.service.js";
@@ -56,11 +57,37 @@ export const updateEmployee = asyncHandler(async (request, response) => {
 export const listAccounts = asyncHandler(async (request, response) => {
   const { page, limit, skip } = pagination(request.query);
   const canManageStaff = request.user.role === "admin" && request.user.permissions?.["user-access"] === true;
-  const filter = canManageStaff ? { role: "staff" } : {};
-  if (request.query.role) filter.role = enumField(request.query.role, "role", ["super_admin", "admin", "staff"]);
+  const roleCriteria = [];
+  if (canManageStaff) roleCriteria.push("staff");
+  if (request.query.role) roleCriteria.push(enumField(request.query.role, "role", ["super_admin", "admin", "staff"]));
+  if (request.query.portal) {
+    if (!new Set(["staff", "admin"]).has(request.query.portal)) throw new HttpError(400, "INVALID_FIELD", "Choose a valid portal filter.");
+    roleCriteria.push(request.query.portal === "staff" ? "staff" : { $in: ["admin", "super_admin"] });
+  }
+  const filter = {};
+  if (roleCriteria.length) filter.$and = roleCriteria.map(role => ({ role }));
   if (request.query.status) filter.status = enumField(request.query.status, "status", ["active", "inactive"]);
+  if (request.query.q) {
+    const search = new RegExp(escapeRegex(text(request.query.q, "search", { max: 80 })), "i");
+    filter.$or = [{ name: search }, { email: search }, { employeeId: search }];
+  }
   const [users, total] = await Promise.all([User.find(filter).sort({ name: 1 }).skip(skip).limit(limit), User.countDocuments(filter)]);
   response.json({ data: users.map(publicUser), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+});
+
+export const listAccountActivity = asyncHandler(async (request, response) => {
+  const { page, limit, skip } = pagination(request.query);
+  const filter = { resourceType: "User", action: { $in: ["user.created", "user.role_changed", "user.permissions_changed", "user.password_reset", "user.status_changed"] } };
+  if (request.query.account) { const account = await User.findById(request.query.account).select("_id").lean(); if (!account) throw new HttpError(400, "INVALID_FIELD", "Choose a valid account."); filter.resourceId = String(account._id); }
+  if (request.query.action) filter.action = enumField(request.query.action, "action", ["user.created", "user.role_changed", "user.permissions_changed", "user.password_reset", "user.status_changed"]);
+  if (request.query.from || request.query.to) {
+    filter.occurredAt = {};
+    if (request.query.from) { if (!/^\d{4}-\d{2}-\d{2}$/.test(request.query.from)) throw new HttpError(400, "INVALID_DATE", "Enter a valid start date."); const from = new Date(`${request.query.from}T00:00:00.000Z`); if (Number.isNaN(+from)) throw new HttpError(400, "INVALID_DATE", "Enter a valid start date."); filter.occurredAt.$gte = from; }
+    if (request.query.to) { if (!/^\d{4}-\d{2}-\d{2}$/.test(request.query.to)) throw new HttpError(400, "INVALID_DATE", "Enter a valid end date."); const to = new Date(`${request.query.to}T23:59:59.999Z`); if (Number.isNaN(+to)) throw new HttpError(400, "INVALID_DATE", "Enter a valid end date."); filter.occurredAt.$lte = to; }
+    if (filter.occurredAt.$gte && filter.occurredAt.$lte && filter.occurredAt.$gte > filter.occurredAt.$lte) throw new HttpError(400, "INVALID_DATE_RANGE", "The start date must be on or before the end date.");
+  }
+  const [logs, total] = await Promise.all([AuditLog.find(filter).sort({ occurredAt: -1 }).skip(skip).limit(limit).populate("actorId", "name employeeId email").lean(), AuditLog.countDocuments(filter)]);
+  response.json({ data: logs.map(log => ({ id: String(log._id), action: log.action, targetAccountId: log.resourceId, performedBy: log.actorId ? { name: log.actorId.name, employeeId: log.actorId.employeeId, email: log.actorId.email } : null, occurredAt: log.occurredAt, details: log.details })), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 });
 
 export const createAccount = asyncHandler(async (request, response) => response.status(201).json({ data: await createUser(validateAccountBody(request.body), request.user) }));
@@ -83,7 +110,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
   if (user.role === "super_admin") throw new HttpError(400, "PROTECTED_ACCOUNT", "Super Admin account metadata cannot be edited here.");
   if (request.user.role === "admin" && (request.user.permissions?.["user-access"] !== true || user.role !== "staff")) throw new HttpError(403, "ACCOUNT_UPDATE_FORBIDDEN", "Admins with User Access permission may edit Staff accounts only.");
   const input = request.body || {};
-  const allowed = ["name", "email", "department", "designation", "joinedDate", "phone"];
+  const allowed = ["name", "email", "department", "designation", "joinedDate", "phone", "role"];
   if (Object.keys(input).some(key => !allowed.includes(key))) throw new HttpError(400, "INVALID_FIELD", "Unknown or protected account fields were submitted.");
   if ("name" in input) user.name = text(input.name, "full name", { max: 120 });
   if ("email" in input) user.email = validEmail(input.email);
@@ -91,11 +118,24 @@ export const updateAccount = asyncHandler(async (request, response) => {
   if ("designation" in input) user.designation = text(input.designation, "designation", { max: 120 });
   if ("joinedDate" in input) user.joinedDate = input.joinedDate ? dateField(input.joinedDate, "date of joining") : "";
   if ("phone" in input) user.phone = optionalString(input.phone, "phone", 40);
+  const previousRole = user.role;
+  if ("role" in input) {
+    if (request.user.role !== "super_admin") throw new HttpError(403, "SUPER_ADMIN_REQUIRED", "Only the Super Admin can change account roles.");
+    const nextRole = enumField(input.role, "role", ["admin", "staff"]);
+    if (nextRole !== user.role) {
+      user.role = nextRole;
+      user.permissions = nextRole === "admin" ? user.permissions : {};
+      user.sessionVersion += 1;
+    }
+  }
   if (user.phone && !/^(?=(?:\D*\d){7,20}\D*$)[+0-9().\s-]+$/.test(user.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid phone number with 7 to 20 digits.");
   if ("email" in input && await User.exists({ _id: { $ne: user._id }, email: user.email })) throw new HttpError(409, "EMAIL_IN_USE", "That work email is already assigned to another account.");
   let previousEmployee = null;
-  if (user.role === "staff") {
+  if (user.role === "staff" || previousRole === "staff") {
     previousEmployee = await Employee.findOne({ userId: user._id }).lean();
+    if (previousRole === "staff" && user.role !== "staff") {
+      await Employee.deleteOne({ userId: user._id });
+    } else {
     try {
       await Employee.findOneAndUpdate(
         { userId: user._id },
@@ -106,10 +146,14 @@ export const updateAccount = asyncHandler(async (request, response) => {
       if (error?.code === 11000) throw new HttpError(409, "EMPLOYEE_SYNC_CONFLICT", "The linked employee profile could not be synchronized because an identifier is already assigned.");
       throw error;
     }
+    }
   }
   try {
     await user.save();
   } catch (error) {
+    if (previousRole === "staff" && user.role !== "staff" && previousEmployee) {
+      try { await Employee.create(previousEmployee); } catch { throw new HttpError(500, "ACCOUNT_SYNC_ROLLBACK_FAILED", "The account update could not be committed cleanly. An administrator must review the linked employee record."); }
+    }
     let rollbackFailed = false;
     if (user.role === "staff") {
       if (previousEmployee) {
@@ -123,7 +167,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
     if (error?.code === 11000) throw new HttpError(409, "EMAIL_IN_USE", "That work email is already assigned to another account.");
     throw error;
   }
-  await writeAudit(request.user._id, "user.updated", "User", user._id, { role: user.role, fields: Object.keys(input) });
+  await writeAudit(request.user._id, previousRole !== user.role ? "user.role_changed" : "user.updated", "User", user._id, previousRole !== user.role ? { previousRole, role: user.role } : { role: user.role, fields: Object.keys(input) });
   if (user.role === "staff" && ["name", "email", "department", "designation", "joinedDate"].some(key => key in input)) await notifyAdmins({ kind: "employee", title: "Employee Account Updated", body: `${user.name}'s Staff Portal account details were updated.`, relatedEntityId: user._id, relatedEntityType: "User", actionUrl: "/employees", dedupeKey: `employee:${user._id}:updated:${user.updatedAt.getTime()}` });
   response.json({ data: publicUser(user) });
 });

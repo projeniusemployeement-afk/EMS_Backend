@@ -94,7 +94,12 @@ export async function createUser(input, actor, { UserModel = User, EmployeeModel
       throw error;
     }
   }
-  await audit(actor._id, "user.created", "User", user._id, { role, loginId });
+  try { await audit(actor._id, "user.created", "User", user._id, { role, loginId, name: user.name, employeeId: user.employeeId }); }
+  catch (error) {
+    if (role === "staff") await EmployeeModel.deleteOne({ userId: user._id }).catch(() => {});
+    await UserModel.deleteOne({ _id: user._id }).catch(() => {});
+    throw error;
+  }
   if (role === "staff") {
     const notification = { kind: "employee", title: "New Employee Added", body: `${user.name} was added to ${user.department}.`, relatedEntityId: user._id, relatedEntityType: "User", actionUrl: "/employees", dedupeKey: `employee:${user._id}:created` };
     if (notify) await notify(notification);
@@ -111,24 +116,39 @@ export function normalizePermissions(value) {
   return Object.fromEntries(entries);
 }
 
-export async function changeUserStatus(target, status, actor) {
+const defaultStatusEmployeeUpdate = (userId, nextStatus) => Employee.updateOne({ userId }, { $set: { status: nextStatus } });
+export async function changeUserStatus(target, status, actor, { audit = writeAudit, updateEmployee = defaultStatusEmployeeUpdate } = {}) {
   if (actor.role !== "super_admin") throw new HttpError(403, "SUPER_ADMIN_REQUIRED", "Only the Super Admin can change account status.");
   if (target.role === "super_admin") throw new HttpError(400, "PROTECTED_ACCOUNT", "The Super Admin account cannot be deactivated here.");
+  const previousStatus = target.status;
   target.status = enumField(status, "status", accountStatus);
+  if (previousStatus === target.status) return publicUser(target);
   if (target.status === "inactive") target.sessionVersion += 1;
   await target.save();
-  if (target.role === "staff") await Employee.updateOne({ userId: target._id }, { $set: { status: target.status === "active" ? "Active" : "Inactive" } });
-  await writeAudit(actor._id, "user.status_changed", "User", target._id, { status: target.status });
-  if (target.role === "staff" && target.status === "inactive") await notifyAdmins({ kind: "employee", title: "Employee Account Deactivated", body: `${target.name}'s Staff Portal account was deactivated.`, relatedEntityId: target._id, relatedEntityType: "User", actionUrl: "/employees", dedupeKey: `employee:${target._id}:deactivated:${target.updatedAt?.getTime?.() || Date.now()}` });
+  if (target.role === "staff") await updateEmployee(target._id, target.status === "active" ? "Active" : "Inactive");
+  try { await audit(actor._id, "user.status_changed", "User", target._id, { previousStatus, status: target.status, transition: target.status === "inactive" ? "deactivated" : "reactivated" }); }
+  catch (error) {
+    target.status = previousStatus;
+    target.sessionVersion = Math.max(0, target.sessionVersion - (previousStatus === "active" ? 1 : 0));
+    await target.save();
+    if (target.role === "staff") await updateEmployee(target._id, previousStatus === "active" ? "Active" : "Inactive");
+    throw error;
+  }
+  if (target.role === "staff" && target.status === "inactive" && updateEmployee === defaultStatusEmployeeUpdate) await notifyAdmins({ kind: "employee", title: "Employee Account Deactivated", body: `${target.name}'s Staff Portal account was deactivated.`, relatedEntityId: target._id, relatedEntityType: "User", actionUrl: "/employees", dedupeKey: `employee:${target._id}:deactivated:${target.updatedAt?.getTime?.() || Date.now()}` });
   return publicUser(target);
 }
 
-export async function changePermissions(target, input, actor) {
+export async function changePermissions(target, input, actor, audit = writeAudit) {
   if (actor.role !== "super_admin") throw new HttpError(403, "SUPER_ADMIN_REQUIRED", "Only the Super Admin can change page permissions.");
   if (target.role !== "admin") throw new HttpError(400, "NOT_REGULAR_ADMIN", "Page permissions apply to regular admins only.");
-  target.permissions = normalizePermissions(input.permissions);
+  const currentPermissions = target.permissions?.toObject?.() || target.permissions || {};
+  const previousPermissions = currentPermissions instanceof Map ? Object.fromEntries(currentPermissions) : { ...currentPermissions };
+  const nextPermissions = normalizePermissions(input.permissions);
+  if (JSON.stringify(previousPermissions) === JSON.stringify(nextPermissions)) return publicUser(target);
+  target.permissions = nextPermissions;
   await target.save();
-  await writeAudit(actor._id, "user.permissions_changed", "User", target._id, { permissionCount: Object.keys(target.permissions.toObject?.() || target.permissions).length });
+  try { await audit(actor._id, "user.permissions_changed", "User", target._id, { previousPermissions, permissions: nextPermissions }); }
+  catch (error) { target.permissions = previousPermissions; await target.save(); throw error; }
   return publicUser(target);
 }
 
@@ -140,5 +160,6 @@ export async function resetPassword(target, input, actor) {
   target.passwordHash = await bcrypt.hash(nextPassword, 12);
   target.sessionVersion += 1;
   await target.save();
-  await writeAudit(actor._id, "user.password_reset", "User", target._id);
+  try { await writeAudit(actor._id, "user.password_reset", "User", target._id); }
+  catch (error) { target.sessionVersion = Math.max(0, target.sessionVersion - 1); await target.save(); throw error; }
 }

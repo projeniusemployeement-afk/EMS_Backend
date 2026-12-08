@@ -9,4 +9,6 @@ const AuditLogSchema = new mongoose.Schema({
   occurredAt: { type: Date, default: Date.now, expires: "730d" }
 }, { versionKey: false, strict: true, collection: "audit_logs" });
 AuditLogSchema.index({ actorId: 1, occurredAt: -1 });
+AuditLogSchema.index({ resourceType: 1, resourceId: 1, occurredAt: -1 });
+AuditLogSchema.index({ resourceType: 1, action: 1, occurredAt: -1 });
 export default mongoose.model("AuditLog", AuditLogSchema, "audit_logs");

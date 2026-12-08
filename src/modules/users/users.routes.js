@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { changeOwnPassword, createAccount, createEmployeeAccount, getOwnProfilePhoto, listAccounts, ownProfile, previewAccountIdentity, removeOwnProfilePhoto, resetAccountPassword, updateAccount, updateAccountPermissions, updateAccountStatus, updateOwnProfile, updateOwnProfilePhoto } from "./users.controller.js";
+import { changeOwnPassword, createAccount, createEmployeeAccount, getOwnProfilePhoto, listAccounts, listAccountActivity, ownProfile, previewAccountIdentity, removeOwnProfilePhoto, resetAccountPassword, updateAccount, updateAccountPermissions, updateAccountStatus, updateOwnProfile, updateOwnProfilePhoto } from "./users.controller.js";
 import multer from "multer";
 import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
 
@@ -13,6 +13,7 @@ router.delete("/me/photo", requireRoles("staff", "admin", "super_admin"), (reque
 router.patch("/me", updateOwnProfile);
 router.put("/me/password", requireRoles("super_admin"), changeOwnPassword);
 router.get("/accounts", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? listAccounts(request, response, next) : requirePermission("user-access")(request, response, () => listAccounts(request, response, next)));
+router.get("/accounts/activity", requireRoles("super_admin"), listAccountActivity);
 router.post("/accounts/identity-preview", requireRoles("admin", "super_admin"), previewAccountIdentity);
 router.post("/employees", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? createEmployeeAccount(request, response, next) : requirePermission("user-access")(request, response, () => createEmployeeAccount(request, response, next)));
 router.post("/accounts", requireRoles("admin", "super_admin"), (request, response, next) => request.user.role === "super_admin" ? createAccount(request, response, next) : requirePermission("user-access")(request, response, () => createAccount(request, response, next)));
