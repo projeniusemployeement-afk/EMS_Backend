@@ -19,7 +19,7 @@ import CalendarEvent from "../calendar/calendar.model.js";
 import { getMonthlyAttendance } from "./monthlyAttendance.service.js";
 import { getMonthlyWorkingDays, getMonthlyWorkingDaysRange, saveMonthlyWorkingDays } from "./monthlyWorkingDays.service.js";
 import MonthlyWorkingDays from "./monthlyWorkingDays.model.js";
-import { applyAttendanceCorrection, listAttendanceCorrections } from "./attendanceCorrections.service.js";
+import { applyAttendanceCorrection, createManualAttendanceSeed, listAttendanceCorrections } from "./attendanceCorrections.service.js";
 import AttendanceCorrectionAudit from "./attendanceCorrectionAudit.model.js";
 import { listAttendanceCorrectionRequests, reviewAttendanceCorrectionRequest, submitAttendanceCorrectionRequest } from "./attendanceCorrectionRequests.service.js";
 
@@ -114,10 +114,13 @@ export async function processAbsences(timeZone, now = new Date(), models = {}) {
 
 async function attendanceDto(items) {
   const ids = [...new Set(items.map(item => String(item.employeeId)))];
-  const [employees, users] = await Promise.all([
+  const attendanceIds = items.filter(item => mongoose.Types.ObjectId.isValid(item._id)).map(item => item._id);
+  const [employees, users, auditIds] = await Promise.all([
     Employee.find({ userId: { $in: ids } }).select("userId employeeId name department").lean(),
-    User.find({ _id: { $in: ids } }).select("employeeId name department").lean()
+    User.find({ _id: { $in: ids } }).select("employeeId name department").lean(),
+    AttendanceCorrectionAudit.distinct("attendanceId", { attendanceId: { $in: attendanceIds } })
   ]);
+  const editedIds = new Set(auditIds.map(String));
   const byUser = new Map(employees.map(item => [String(item.userId), item]));
   const userById = new Map(users.map(item => [String(item._id), item]));
   return items.map(item => {
@@ -130,6 +133,8 @@ async function attendanceDto(items) {
       hasPhoto: Boolean(item.photoStorageKey),
       gpsVerified: Boolean(item.location && Number.isFinite(item.location.latitude) && Number.isFinite(item.location.longitude) && Number.isFinite(item.location.accuracyMeters)),
       source: item.source || (item.checkInAt ? "employee_gps" : ""),
+      adminEdited: Boolean(item.adminEditedAt || item.source === "admin_manual" || editedIds.has(String(item._id))),
+      locationAddress: item.location?.address || item.manualAddress || "",
       workingHours: item.checkInAt && item.checkOutAt ? `${Math.floor(Math.max(0, item.checkOutAt - item.checkInAt) / 3600000)}h ${String(Math.floor((Math.max(0, item.checkOutAt - item.checkInAt) % 3600000) / 60000)).padStart(2, "0")}m` : item.checkInAt ? "Pending" : ""
     };
   });
@@ -180,6 +185,13 @@ export const listOrganizationAttendance = asyncHandler(async (request, response)
     filter.employeeId = { $in: staff.map(item => item.userId) };
   }
   if (request.query.status) filter.status = request.query.status;
+  if (request.query.source && !["employee", "admin"].includes(request.query.source)) throw new HttpError(400, "INVALID_ATTENDANCE_SOURCE", "Attendance source filter is invalid.");
+  if (request.query.source) {
+    const candidateIds = await Attendance.distinct("_id", filter);
+    const auditedIds = candidateIds.length ? await AttendanceCorrectionAudit.distinct("attendanceId", { attendanceId: { $in: candidateIds } }) : [];
+    if (request.query.source === "employee") Object.assign(filter, { source: "employee_gps", adminEditedAt: null, _id: { $nin: auditedIds } });
+    else filter.$or = [{ source: "admin_manual" }, { adminEditedAt: { $ne: null } }, { _id: { $in: auditedIds } }];
+  }
   if (request.query.status === "Leave" || request.query.onLeave === "true") {
     const date = dateField(request.query.date, "date");
     const leaveIds = await LeaveRequest.distinct("employeeId", { status: "Approved", startDate: { $lte: date }, endDate: { $gte: date } });
@@ -203,6 +215,43 @@ export const correctAttendance = timeZone => asyncHandler(async (request, respon
   const { record, audit } = await applyAttendanceCorrection({ attendanceId: request.params.attendanceId, input: request.body, admin: request.user, timeZone });
   await writeAudit(request.user._id, "attendance.corrected", "Attendance", record._id, { auditId: String(audit._id), reason: request.body.reason });
   response.json({ data: { ...(await attendanceDto([record]))[0], auditId: String(audit._id) } });
+});
+
+export const createManualAttendance = timeZone => asyncHandler(async (request, response) => {
+  const body = request.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !["employeeId", "date", "reason", "checkIn", "checkOut", "address"].includes(key))) throw new HttpError(400, "INVALID_FIELD", "Only employee, date, check-in, check-out, address and reason may be supplied.");
+  if (["employeeId", "date", "reason", "checkIn"].some(key => typeof body[key] !== "string") || ["checkOut", "address"].some(key => body[key] !== undefined && typeof body[key] !== "string")) throw new HttpError(400, "INVALID_FIELD", "Attendance correction fields must be text values.");
+  const employeeKey = body.employeeId.trim();
+  const date = dateField(body.date, "attendance date");
+  const reason = body.reason.trim();
+  const checkIn = body.checkIn.trim();
+  const checkOut = (body.checkOut || "").trim();
+  if (!employeeKey || !reason || !checkIn) throw new HttpError(400, "REQUIRED_FIELD", "Employee, attendance date, check-in time and correction reason are required.");
+  const escapedEmployeeKey = employeeKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const employee = await Employee.findOne({ employeeId: { $regex: `^${escapedEmployeeKey}$`, $options: "i" }, status: { $ne: "Inactive" } }).select("userId").lean();
+  if (!employee?.userId) throw new HttpError(404, "EMPLOYEE_NOT_FOUND", "The selected active employee could not be found.");
+  const staff = await User.findOne({ _id: employee.userId, role: "staff", status: "active" }).select("_id").lean();
+  if (!staff) throw new HttpError(409, "EMPLOYEE_INACTIVE", "Attendance can only be manually marked for an active Staff account.");
+  const [workingDays, holiday, leave] = await Promise.all([
+    MonthlyWorkingDays.findOne({ year: Number(date.slice(0, 4)), month: Number(date.slice(5, 7)) }).select("workingDates").lean(),
+    CalendarEvent.findOne({ status: "Published", category: "Holiday", startDate: { $lte: date }, endDate: { $gte: date } }).select("title").lean(),
+    LeaveRequest.exists({ employeeId: staff._id, status: "Approved", startDate: { $lte: date }, endDate: { $gte: date } })
+  ]);
+  if (!workingDays) throw new HttpError(409, "WORKING_DAYS_NOT_CONFIGURED", "Working days must be configured for this month before attendance can be marked.");
+  if (!workingDays.workingDates.includes(date)) throw new HttpError(409, "NON_WORKING_DAY", "Attendance cannot be manually marked on a configured non-working day.");
+  if (holiday) throw new HttpError(409, "COMPANY_HOLIDAY", "Attendance cannot be manually marked on a published company holiday.");
+  if (leave) throw new HttpError(409, "ON_APPROVED_LEAVE", "Attendance cannot be manually marked during approved leave.");
+  const existing = await Attendance.findOne({ employeeId: staff._id, workDate: date }).select("_id status").lean();
+  if (existing && existing.status !== "Absent") throw new HttpError(409, "ATTENDANCE_DATE_CONFLICT", "This employee already has attendance recorded for that date.");
+  let record = existing ? await Attendance.findById(existing._id) : await createManualAttendanceSeed({ employeeUserId: staff._id, date });
+  try {
+    const { record: saved, audit } = await applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn, checkOut, address: body.address || "", reason }, admin: request.user, timeZone, action: existing ? "updated" : "manual_created" });
+    await writeAudit(request.user._id, "attendance.corrected", "Attendance", saved._id, { auditId: String(audit._id), reason });
+    response.status(existing ? 200 : 201).json({ data: { ...(await attendanceDto([saved]))[0], auditId: String(audit._id) } });
+  } catch (error) {
+    if (!existing) await Attendance.deleteOne({ _id: record._id, status: "Absent", checkInAt: null });
+    throw error;
+  }
 });
 
 export const attendanceCorrectionHistory = asyncHandler(async (request, response) => {

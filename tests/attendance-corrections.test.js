@@ -41,6 +41,30 @@ test("manual correction recalculates timestamps and preserves Employee GPS sourc
   assert.equal(auditInput.reason, "Approved timesheet correction");
 });
 
+test("address corrections persist without replacing captured GPS coordinates", async () => {
+  const record = existing();
+  const result = await applyAttendanceCorrection({ attendanceId: record._id, input: { address: "Updated Bengaluru address", reason: "Corrected location text" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) });
+  assert.equal(result.record.location.address, "Updated Bengaluru address");
+  assert.equal(result.record.location.latitude, 12);
+  assert.equal(result.record.location.longitude, 77);
+  assert.equal(result.audit.previousValues.address, "Bengaluru");
+  assert.equal(result.audit.updatedValues.address, "Updated Bengaluru address");
+});
+
+test("address and manual check-in can be recorded when no GPS location was captured", async () => {
+  const record = { ...existing(), workDate: "2026-12-05", checkInTime: "", checkInAt: null, checkOutTime: "", checkOutAt: null, status: "Absent", source: "", location: null };
+  const result = await applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn: "09:15", address: "Office, Bengaluru", reason: "Network connectivity issue" }, admin, timeZone: "Asia/Kolkata", action: "manual_created", models: modelsFor(record) });
+  assert.equal(result.record.status, "Present");
+  assert.equal(result.record.source, "admin_manual");
+  assert.equal(result.record.manualAddress, "Office, Bengaluru");
+  assert.equal(result.record.location, null);
+  assert.equal(result.audit.reason, "Network connectivity issue");
+  assert.equal(result.audit.action, "manual_created");
+  assert.equal(result.audit.adminId, admin._id);
+  assert.ok(result.audit.modifiedAt instanceof Date);
+  assert.ok(result.audit.modifiedAt);
+});
+
 test("attendance correction rejects invalid times and duplicate employee dates", async () => {
   const record = existing();
   await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn: "18:00", checkOut: "17:00", reason: "Fix" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "CHECK_OUT_BEFORE_CHECK_IN");

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
-import { attendanceCorrectionHistory, checkIn, checkOut, correctAttendance, createAttendanceCorrectionRequest, getAttendanceCorrectionRequests, getAttendancePhoto, getCheckInEligibility, getTodayAttendance, listAttendanceAuditHistory, listOrganizationAttendance, listOwnAttendance, monthlyAttendance, readMonthlyWorkingDays, readMonthlyWorkingDaysRange, reviewAttendanceCorrection, writeMonthlyWorkingDays } from "./attendance.controller.js";
+import { attendanceCorrectionHistory, checkIn, checkOut, correctAttendance, createManualAttendance, createAttendanceCorrectionRequest, getAttendanceCorrectionRequests, getAttendancePhoto, getCheckInEligibility, getTodayAttendance, listAttendanceAuditHistory, listOrganizationAttendance, listOwnAttendance, monthlyAttendance, readMonthlyWorkingDays, readMonthlyWorkingDaysRange, reviewAttendanceCorrection, writeMonthlyWorkingDays } from "./attendance.controller.js";
 import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
 
 const router = Router();
@@ -21,6 +21,7 @@ router.post("/check-in", requireRoles("staff"), photoUpload, (request, response,
 router.get("/:attendanceId/photo", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => getAttendancePhoto(request.app.locals.photoStorage)(request, response, next));
 router.post("/check-out", requireRoles("staff"), (request, response, next) => checkOut(request.app.locals.timeZone)(request, response, next));
 router.get("/organization", requireRoles("admin", "super_admin"), requirePermission("attendance"), listOrganizationAttendance);
+router.post("/manual-corrections", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => createManualAttendance(request.app.locals.timeZone)(request, response, next));
 router.patch("/:attendanceId/corrections", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => correctAttendance(request.app.locals.timeZone)(request, response, next));
 router.get("/:attendanceId/corrections", requireRoles("admin", "super_admin"), requirePermission("attendance"), attendanceCorrectionHistory);
 export default router;
