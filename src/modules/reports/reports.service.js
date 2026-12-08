@@ -82,7 +82,7 @@ export async function buildAttendanceReport(query, range, models = {}) {
   return {
     records: data,
     employees: employeeOptions.map(item => ({ id: item.employeeId, employeeId: item.employeeId, name: item.name, department: item.department, designation: item.designation, status: item.status })),
-    summary: { ...counts, eligibleAttendanceDays: eligible, onTimePercentage: counts.attended ? Math.round((counts.present + counts.grace) / counts.attended * 100) : null, monthlyPenalty: [...monthlyDelayed.values()].reduce((sum, value) => sum + monthlyPenalty(value), 0) },
+    summary: { ...counts, eligibleAttendanceDays: eligible, onTimePercentage: counts.attended ? Math.round((counts.present + counts.grace) / counts.attended * 100) : null, attendanceCredit: counts.present + counts.grace + counts.delayed + counts.halfDays * 0.5, monthlyPenalty: [...monthlyDelayed.values()].reduce((sum, value) => sum + monthlyPenalty(value), 0) },
     departments: [...departments.values()]
   };
 }

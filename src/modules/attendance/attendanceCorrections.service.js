@@ -2,11 +2,13 @@ import mongoose from "mongoose";
 import Attendance from "./attendance.model.js";
 import Employee from "../employees/employees.model.js";
 import AttendanceCorrectionAudit from "./attendanceCorrectionAudit.model.js";
+import LeaveRequest from "../leaves/leaves.model.js";
 import { HttpError } from "../../shared/errors/AppError.js";
 import { dateField, text } from "../../shared/utils/validators.js";
 import { attendanceStatusFromSeconds, localDateTimeParts, parseClock } from "../../shared/utils/dateTime.js";
 
 const editableFields = new Set(["date", "checkIn", "checkOut", "location", "address"]);
+const editableStatuses = new Set(["Present", "Grace Time", "Delayed", "Absent", "Permission", "Leave"]);
 const snapshot = record => ({ date: record.workDate, checkIn: record.checkInTime || "", checkOut: record.checkOutTime || "", checkInAt: record.checkInAt || null, checkOutAt: record.checkOutAt || null, location: record.location || null, address: record.location?.address || record.manualAddress || "", status: record.status, source: record.source || (record.checkInAt ? "employee_gps" : "") });
 
 function toZonedDate(date, time, timeZone) {
@@ -28,8 +30,9 @@ export async function applyAttendanceCorrection({ attendanceId, input, admin, ti
   const AttendanceModel = models.AttendanceModel || Attendance;
   const EmployeeModel = models.EmployeeModel || Employee;
   const AuditModel = models.AuditModel || AttendanceCorrectionAudit;
+  const LeaveModel = models.LeaveModel || LeaveRequest;
   if (!mongoose.isValidObjectId(attendanceId)) throw new HttpError(400, "INVALID_ATTENDANCE_ID", "The attendance record ID is invalid.");
-  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => ![...editableFields, "reason"].includes(key))) throw new HttpError(400, "INVALID_FIELD", "Only attendance date, times, address, location and reason may be changed.");
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => ![...editableFields, "status", "reason"].includes(key))) throw new HttpError(400, "INVALID_FIELD", "Only attendance date, status, times, address, location and reason may be changed.");
   const reason = text(input.reason, "correction reason", { max: 1000, optional: true });
   if (!reason) throw new HttpError(400, "REQUIRED_FIELD", "A correction reason is required.");
   if (Object.keys(input).every(key => key === "reason")) throw new HttpError(400, "EMPTY_CORRECTION", "Provide at least one attendance field to correct.");
@@ -41,20 +44,26 @@ export async function applyAttendanceCorrection({ attendanceId, input, admin, ti
   const nextDate = input.date !== undefined ? dateField(input.date, "attendance date") : record.workDate;
   const nextCheckIn = input.checkIn !== undefined ? String(input.checkIn).trim() : record.checkInTime || "";
   const nextCheckOut = input.checkOut !== undefined ? String(input.checkOut).trim() : record.checkOutTime || "";
+  const nextStatus = input.status !== undefined ? input.status : (nextCheckIn ? null : record.status);
+  if (input.status !== undefined && !editableStatuses.has(input.status)) throw new HttpError(400, "INVALID_STATUS", "Select a supported attendance status.");
+  if (input.status === "Leave" && !await LeaveModel.exists({ employeeId: record.employeeId, status: "Approved", startDate: { $lte: nextDate }, endDate: { $gte: nextDate } })) throw new HttpError(409, "APPROVED_LEAVE_REQUIRED", "Leave status can only be selected for an approved leave date.");
   if (nextCheckIn && parseClock(nextCheckIn) === null || nextCheckOut && parseClock(nextCheckOut) === null) throw new HttpError(400, "INVALID_TIME", "Attendance times must use 24-hour HH:mm or HH:mm:ss format.");
   if (nextCheckOut && !nextCheckIn) throw new HttpError(400, "CHECK_IN_REQUIRED", "A check-in is required before a check-out can be recorded.");
+  if (["Present", "Grace Time", "Delayed"].includes(nextStatus) && !nextCheckIn) throw new HttpError(400, "CHECK_IN_REQUIRED", "A check-in time is required for this attendance status.");
+  if (["Absent", "Permission", "Leave"].includes(nextStatus) && (nextCheckIn || nextCheckOut)) throw new HttpError(400, "STATUS_TIME_CONFLICT", "Clear check-in and check-out times before selecting Absent, Permission or Leave.");
   const checkInAt = nextCheckIn ? toZonedDate(nextDate, nextCheckIn, timeZone) : null;
   let checkOutAt = nextCheckOut ? toZonedDate(nextDate, nextCheckOut, timeZone) : null;
   if (checkInAt && checkOutAt && checkOutAt < checkInAt) throw new HttpError(400, "CHECK_OUT_BEFORE_CHECK_IN", "Check-out cannot be earlier than check-in.");
   const normalizedIn = checkInAt ? localDateTimeParts(checkInAt, timeZone).time : "";
   const normalizedOut = checkOutAt ? localDateTimeParts(checkOutAt, timeZone).time : "";
+  if (["Present", "Grace Time", "Delayed"].includes(nextStatus) && attendanceStatusFromSeconds(parseClock(normalizedIn)) !== nextStatus) throw new HttpError(400, "STATUS_TIME_MISMATCH", "The selected attendance status does not match the actual check-in time.");
   const updatedValues = {
     workDate: nextDate,
     checkInTime: normalizedIn,
     checkInAt,
     checkOutTime: normalizedOut,
     checkOutAt,
-    status: checkInAt ? attendanceStatusFromSeconds(parseClock(normalizedIn)) : record.status,
+    status: nextStatus || (checkInAt ? attendanceStatusFromSeconds(parseClock(normalizedIn)) : record.status),
     ...(input.location !== undefined ? { location: validateAdminLocation(input.location) } : {}),
     ...(input.address !== undefined ? (record.location ? { location: { ...(record.location.toObject ? record.location.toObject() : record.location), address: validateAdminAddress(input.address) } } : { manualAddress: validateAdminAddress(input.address) }) : {}),
     adminEditedAt: new Date(), adminEditedBy: admin._id,

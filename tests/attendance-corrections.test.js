@@ -65,6 +65,21 @@ test("address and manual check-in can be recorded when no GPS location was captu
   assert.ok(result.audit.modifiedAt);
 });
 
+test("supported status edits persist and are included in the administrator audit", async () => {
+  const record = existing();
+  const result = await applyAttendanceCorrection({ attendanceId: record._id, input: { status: "Permission", checkIn: "", checkOut: "", reason: "Approved permission" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) });
+  assert.equal(result.record.status, "Permission");
+  assert.equal(result.record.checkInTime, "");
+  assert.ok(result.audit.changedFields.includes("status"));
+  assert.equal(result.audit.updatedValues.status, "Permission");
+});
+
+test("attendance status edits reject unsupported values and time/status mismatches", async () => {
+  const record = existing();
+  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { status: "Holiday", reason: "Fix" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "INVALID_STATUS");
+  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { status: "Present", checkIn: "11:00", reason: "Fix" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "STATUS_TIME_MISMATCH");
+});
+
 test("attendance correction rejects invalid times and duplicate employee dates", async () => {
   const record = existing();
   await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn: "18:00", checkOut: "17:00", reason: "Fix" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "CHECK_OUT_BEFORE_CHECK_IN");

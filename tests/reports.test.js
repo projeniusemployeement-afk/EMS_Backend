@@ -37,6 +37,7 @@ test("report counts delayed as attended, keeps absent and leave buckets separate
   assert.deepEqual({ present: report.summary.present, grace: report.summary.grace, delayed: report.summary.delayed, absent: report.summary.absent, attended: report.summary.attended, approvedLeave: report.summary.approvedLeave, permissionDays: report.summary.permissionDays, halfDays: report.summary.halfDays }, { present: 1, grace: 1, delayed: 2, absent: 1, attended: 5, approvedLeave: 1, permissionDays: 1, halfDays: 1 });
   assert.equal(report.records.filter(row => row.incompleteCheckout).length, 1);
   assert.equal(report.summary.incompleteCheckout, 1);
+  assert.equal(report.summary.attendanceCredit, 4.5);
   assert.equal(report.departments.find(row => row.department === "Engineering").averageWorkingHours, 6.66);
 });
 

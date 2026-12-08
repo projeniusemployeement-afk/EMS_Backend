@@ -15,7 +15,7 @@ const AttendanceSchema = new mongoose.Schema({
   checkInTime: { type: String, default: "", match: /^(?:|(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)$/ },
   checkOutAt: { type: Date, default: null },
   checkOutTime: { type: String, default: "", match: /^(?:|(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)$/ },
-  status: { type: String, enum: ["Present", "Grace Time", "Delayed", "Absent", "Leave"], required: true },
+  status: { type: String, enum: ["Present", "Grace Time", "Delayed", "Absent", "Permission", "Leave"], required: true },
   source: { type: String, enum: ["", "employee_gps", "admin_manual"], default: "" },
   adminEditedAt: { type: Date, default: null },
   adminEditedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
