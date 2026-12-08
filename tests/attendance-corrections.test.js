@@ -84,43 +84,12 @@ test("attendance correction rejects invalid times and duplicate employee dates",
   const record = existing();
   await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn: "18:00", checkOut: "17:00", reason: "Fix" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "CHECK_OUT_BEFORE_CHECK_IN");
   record.conflict = true;
-  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { date: "2026-12-04", reason: "Move" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "ATTENDANCE_DATE_CONFLICT");
+  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn: "10:41", reason: "Fix" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "ATTENDANCE_DATE_CONFLICT");
 });
 
-test("date correction excludes its own record and updates the existing identity using a date-only key", async () => {
-  const record = existing();
-  const queries = [];
-  const models = modelsFor(record);
-  models.AttendanceModel.exists = async query => { queries.push(query); return null; };
-  const result = await applyAttendanceCorrection({ attendanceId: record._id, input: { date: "2026-12-06", checkIn: "10:40", reason: "Corrected date" }, admin, timeZone: "Asia/Kolkata", models });
-  assert.equal(result.record._id, "0123456789abcdef01234567");
-  assert.equal(result.record.workDate, "2026-12-06");
-  assert.equal(result.record.checkInAt.toISOString(), "2026-12-06T05:10:00.000Z");
-  assert.equal(result.audit.attendanceId, record._id);
-  assert.deepEqual(queries, [{ employeeId: "staff-id", workDate: "2026-12-06", _id: { $ne: record._id } }]);
-});
-
-test("keeping the original date does not query duplicates and another employee is outside the duplicate scope", async () => {
+test("existing attendance correction rejects date changes and preserves the stored date", async () => {
   const record = existing();
   const models = modelsFor(record);
-  let queries = 0;
-  models.AttendanceModel.exists = async () => { queries += 1; return null; };
-  const result = await applyAttendanceCorrection({ attendanceId: record._id, input: { checkIn: "10:40", reason: "Corrected note" }, admin, timeZone: "Asia/Kolkata", models });
-  assert.equal(result.record.workDate, "2026-12-05");
-  assert.equal(queries, 0);
-  models.AttendanceModel.exists = async query => { assert.equal(query.employeeId, record.employeeId); return null; };
-  await applyAttendanceCorrection({ attendanceId: record._id, input: { date: "2026-12-06", checkIn: "10:40", reason: "Corrected date" }, admin, timeZone: "Asia/Kolkata", models });
-});
-
-test("date correction rejects a real duplicate for the same employee", async () => {
-  const record = existing();
-  const models = modelsFor(record);
-  models.AttendanceModel.exists = async () => ({ _id: "another-record" });
-  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { date: "2026-12-06", checkIn: "10:40", reason: "Corrected date" }, admin, timeZone: "Asia/Kolkata", models }), error => error.code === "ATTENDANCE_DATE_CONFLICT");
+  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { date: "2026-12-06", checkIn: "10:40", reason: "Corrected date" }, admin, timeZone: "Asia/Kolkata", models }), error => error.code === "INVALID_FIELD");
   assert.equal(record.workDate, "2026-12-05");
-});
-
-test("date correction rejects impossible calendar dates", async () => {
-  const record = existing();
-  await assert.rejects(applyAttendanceCorrection({ attendanceId: record._id, input: { date: "2026-02-30", checkIn: "10:40", reason: "Corrected date" }, admin, timeZone: "Asia/Kolkata", models: modelsFor(record) }), error => error.code === "INVALID_DATE");
 });
