@@ -9,10 +9,10 @@ const existing = () => ({
 });
 const modelsFor = record => ({
   AttendanceModel: { findById: async () => record },
-  EmployeeModel: { findOne: () => ({ select() { return this; }, lean: async () => ({ employeeId: "EMP042" }) }) },
+  EmployeeModel: { findOne: () => ({ select() { return this; }, lean: async () => ({ employeeId: "EMP042", name: "José Employee" }) }) },
   AuditModel: { create: async value => ({ _id: "audit-1", ...value }) }
 });
-const admin = { _id: "admin-id", name: "Admin Person" };
+const admin = { _id: "admin-id", name: "Admin Person", role: "super_admin" };
 
 test("attendance correction requires a reason and at least one editable field", async () => {
   const record = existing();
@@ -32,6 +32,10 @@ test("manual correction recalculates timestamps and preserves Employee GPS sourc
   assert.equal(result.record.source, "employee_gps");
   assert.equal(auditInput.employeeId, "EMP042");
   assert.equal(auditInput.adminName, admin.name);
+  assert.equal(auditInput.employeeName, "José Employee");
+  assert.equal(auditInput.adminRole, "super_admin");
+  assert.equal(auditInput.workDate, "2026-12-05");
+  assert.deepEqual(auditInput.changedFields.sort(), ["checkIn", "checkInAt", "checkOut", "checkOutAt", "status"].sort());
   assert.equal(auditInput.previousValues.checkIn, "10:40:00");
   assert.equal(auditInput.updatedValues.checkOut, "17:30:00");
   assert.equal(auditInput.reason, "Approved timesheet correction");

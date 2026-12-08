@@ -214,6 +214,37 @@ export const attendanceCorrectionHistory = asyncHandler(async (request, response
   response.json({ data: history });
 });
 
+export const listAttendanceAuditHistory = asyncHandler(async (request, response) => {
+  validateAttendanceRange(request.query);
+  const { page, limit, skip } = pagination(request.query);
+  const filter = {};
+  if (request.query.from || request.query.to) {
+    const range = {};
+    if (request.query.from) range.$gte = dateField(request.query.from, "from");
+    if (request.query.to) range.$lte = dateField(request.query.to, "to");
+    filter.$or = [{ workDate: range }, { workDate: { $exists: false }, "previousValues.date": range }];
+  }
+  if (request.query.employeeId) filter.employeeId = String(request.query.employeeId).trim();
+  if (request.query.adminId) {
+    if (mongoose.Types.ObjectId.isValid(request.query.adminId)) filter.adminId = request.query.adminId;
+    else {
+      const loginId = String(request.query.adminId).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const admin = await User.findOne({ employeeId: { $regex: `^${loginId}$`, $options: "i" }, role: { $in: ["admin", "super_admin"] } }).select("_id").lean();
+      filter.adminId = admin?._id || null;
+    }
+  }
+  if (request.query.action) filter.action = String(request.query.action).trim();
+  const [items, total, oldest] = await Promise.all([
+    AttendanceCorrectionAudit.find(filter).sort({ modifiedAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+    AttendanceCorrectionAudit.countDocuments(filter),
+    AttendanceCorrectionAudit.findOne({}).sort({ modifiedAt: 1 }).select("modifiedAt").lean()
+  ]);
+  const admins = await User.find({ _id: { $in: [...new Set(items.map(item => String(item.adminId)))] } }).select("_id employeeId role").lean();
+  const adminIds = new Map(admins.map(item => [String(item._id), item]));
+  response.set("Cache-Control", "private, no-store");
+  response.json({ data: items.map(item => ({ ...item, adminEmployeeId: adminIds.get(String(item.adminId))?.employeeId || "", adminRole: item.adminRole || adminIds.get(String(item.adminId))?.role || "" })), pagination: { page, limit, total, pages: Math.ceil(total / limit) || 1 }, historySince: oldest?.modifiedAt || null });
+});
+
 export const createAttendanceCorrectionRequest = asyncHandler(async (request, response) => {
   const saved = await submitAttendanceCorrectionRequest(request.user, request.body);
   response.status(201).json({ data: saved });

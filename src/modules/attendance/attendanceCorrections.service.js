@@ -63,9 +63,11 @@ export async function applyAttendanceCorrection({ attendanceId, input, admin, ti
     if (error?.name === "VersionError") throw new HttpError(409, "ATTENDANCE_CHANGED", "This attendance record changed while the correction was being saved. Reload it and try again.");
     throw error;
   }
-  const employee = await EmployeeModel.findOne({ userId: record.employeeId }).select("employeeId").lean();
+  const employee = await EmployeeModel.findOne({ userId: record.employeeId }).select("employeeId name").lean();
+  const updatedSnapshot = snapshot(record);
+  const changedFields = Object.keys(previousValues).filter(field => JSON.stringify(previousValues[field]) !== JSON.stringify(updatedSnapshot[field]));
   let audit;
-  try { audit = await AuditModel.create({ attendanceId: record._id, employeeId: employee?.employeeId || String(record.employeeId), adminId: admin._id, adminName: admin.name, previousValues, updatedValues: snapshot(record), reason }); }
+  try { audit = await AuditModel.create({ attendanceId: record._id, employeeId: employee?.employeeId || String(record.employeeId), employeeName: employee?.name || "", workDate: previousValues.date, adminId: admin._id, adminName: admin.name, adminRole: admin.role, action: "updated", changedFields, previousValues, updatedValues: updatedSnapshot, reason }); }
   catch (error) {
     record.set({ workDate: previousValues.date, checkInTime: previousValues.checkIn, checkInAt: previousValues.checkInAt, checkOutTime: previousValues.checkOut, checkOutAt: previousValues.checkOutAt, location: previousValues.location, status: previousValues.status, source: previousValues.source });
     try { await record.save(); } catch { throw new HttpError(500, "ATTENDANCE_AUDIT_ROLLBACK_FAILED", "The correction audit could not be saved and the attendance record could not be restored. Administrator review is required."); }

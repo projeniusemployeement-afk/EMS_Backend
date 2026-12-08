@@ -1,6 +1,6 @@
 import { Router } from "express";
 import multer from "multer";
-import { attendanceCorrectionHistory, checkIn, checkOut, correctAttendance, createAttendanceCorrectionRequest, getAttendanceCorrectionRequests, getAttendancePhoto, getCheckInEligibility, getTodayAttendance, listOrganizationAttendance, listOwnAttendance, monthlyAttendance, readMonthlyWorkingDays, readMonthlyWorkingDaysRange, reviewAttendanceCorrection, writeMonthlyWorkingDays } from "./attendance.controller.js";
+import { attendanceCorrectionHistory, checkIn, checkOut, correctAttendance, createAttendanceCorrectionRequest, getAttendanceCorrectionRequests, getAttendancePhoto, getCheckInEligibility, getTodayAttendance, listAttendanceAuditHistory, listOrganizationAttendance, listOwnAttendance, monthlyAttendance, readMonthlyWorkingDays, readMonthlyWorkingDaysRange, reviewAttendanceCorrection, writeMonthlyWorkingDays } from "./attendance.controller.js";
 import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
 
 const router = Router();
@@ -10,6 +10,7 @@ router.get("/today", requireRoles("staff"), (request, response, next) => getToda
 router.get("/check-in-eligibility", requireRoles("staff"), (request, response, next) => getCheckInEligibility(request.app.locals.timeZone)(request, response, next));
 router.get("/mine", requireRoles("staff"), listOwnAttendance);
 router.get("/correction-requests", requireRoles("staff", "admin", "super_admin"), (request, response, next) => request.user.role === "staff" ? getAttendanceCorrectionRequests(request, response, next) : requirePermission("attendance")(request, response, () => getAttendanceCorrectionRequests(request, response, next)));
+router.get("/audit-history", requireRoles("admin", "super_admin"), requirePermission("attendance"), listAttendanceAuditHistory);
 router.post("/correction-requests", requireRoles("staff"), createAttendanceCorrectionRequest);
 router.patch("/correction-requests/:requestId/review", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => reviewAttendanceCorrection(request.app.locals.timeZone)(request, response, next));
 router.get("/monthly", monthlyAttendance);
