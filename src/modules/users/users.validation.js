@@ -8,13 +8,13 @@ const passwordIsStrong = value => typeof value === "string" && value.length >= 1
 export function validateAccountBody(body = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "INVALID_BODY", "Account details must be an object.");
   if (Object.keys(body).some(key => !accountFields.has(key))) throw new HttpError(400, "INVALID_FIELD", "Unknown or protected account fields were submitted.");
-  for (const field of ["name", "role", "password"]) {
+  for (const field of ["name", "role", "password", "department", "designation", "phone"]) {
     if (typeof body[field] !== "string" || !body[field].trim()) throw new HttpError(400, "REQUIRED_FIELD", `${field} is required.`);
   }
   if (!new Set(["admin", "staff"]).has(body.role)) throw new HttpError(400, "INVALID_ROLE", "Only Admin and Staff accounts can be created here.");
   if (body.role === "staff" && (typeof body.joinedDate !== "string" || !body.joinedDate.trim())) throw new HttpError(400, "REQUIRED_FIELD", "Date of joining is required for Staff accounts.");
   if (body.joinedDate !== undefined && body.joinedDate !== "") dateField(body.joinedDate, "date of joining");
-  if (body.phone !== undefined && body.phone !== "" && (typeof body.phone !== "string" || !/^(?=(?:\D*\d){7,20}\D*$)[+0-9().\s-]+$/.test(body.phone.trim()))) throw new HttpError(400, "INVALID_PHONE", "Enter a valid phone number with 7 to 20 digits.");
+  if (typeof body.phone !== "string" || !/^\d{10}$/.test(body.phone.trim())) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number.");
   if (body.reservation !== undefined && (!body.reservation || typeof body.reservation !== "object" || Array.isArray(body.reservation) || Object.keys(body.reservation).some(key => !["employeeId", "email"].includes(key)) || typeof body.reservation.employeeId !== "string" || typeof body.reservation.email !== "string")) throw new HttpError(400, "INVALID_RESERVATION", "The generated account identity is invalid. Refresh the form and try again.");
   if (typeof body.password !== "string" || body.password.length < 12 || body.password.length > 128 || !/[a-z]/.test(body.password) || !/[A-Z]/.test(body.password) || !/\d/.test(body.password) || !/[^A-Za-z0-9]/.test(body.password)) throw new HttpError(400, "WEAK_PASSWORD", "Password must be 12 to 128 characters and include lowercase, uppercase, number and symbol characters.");
   if (body.status !== undefined && !new Set(["active", "inactive"]).has(body.status)) throw new HttpError(400, "INVALID_STATUS", "Account status must be active or inactive.");

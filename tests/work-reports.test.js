@@ -43,7 +43,7 @@ test("work report access uses its existing Admin page permission", () => {
   assert.equal(pagePermission({ role: "admin", permissions: { "work-reports": true } }, "work-reports"), true);
   assert.equal(pagePermission({ role: "admin", permissions: { "work-reports": false } }, "work-reports"), false);
   assert.equal(pagePermission({ role: "super_admin", permissions: {} }, "work-reports"), true);
-  assert.equal(validateAccountBody({ name: "Work Admin", role: "admin", password: "StrongPass123!", permissions: { "work-reports": true } }).permissions["work-reports"], true);
+  assert.equal(validateAccountBody({ name: "Work Admin", role: "admin", department: "Engineering", designation: "Administrator", phone: "9876543210", password: "StrongPass123!", permissions: { "work-reports": true } }).permissions["work-reports"], true);
 });
 
 test("daily submission windows honor configured IST boundaries and disabled settings", () => {

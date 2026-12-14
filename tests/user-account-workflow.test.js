@@ -41,6 +41,7 @@ function account(role, suffix) {
     loginId: `${role}.${suffix}`,
     department: "Operations",
     designation: "Coordinator",
+    phone: "9876543210",
     joinedDate: "2026-01-15",
     role,
     status: "active",
@@ -74,21 +75,22 @@ test("Super Admin creates Staff and links its Employee directory row", async () 
 });
 
 test("Employee creation payload is fixed to Staff and rejects Admin role requests", () => {
-  const body = { name: "Valid Staff", department: "Operations", designation: "Coordinator", joinedDate: "2026-01-15", password: "ValidAccountPass2026!", role: "staff" };
+  const body = { name: "Valid Staff", department: "Operations", designation: "Coordinator", phone: "9876543210", joinedDate: "2026-01-15", password: "ValidAccountPass2026!", role: "staff" };
   assert.equal(validateEmployeeAccountBody(body).role, "staff");
   assert.deepEqual(validateEmployeeAccountBody(body).permissions, {});
   assert.throws(() => validateEmployeeAccountBody({ ...body, role: "admin" }), error => error.code === "INVALID_ROLE");
 });
 
-test("Staff creation stores a validated phone number on the shared account and employee records", async () => {
+test("Staff creation requires and stores exactly 10 phone digits on the shared account and employee records", async () => {
   const models = fakeModels();
   const { name, department, designation, joinedDate, role, status, password } = account("staff", "phone");
-  const input = { name, department, designation, joinedDate, role, status, password, phone: "+91 (98765) 43210" };
+  const input = { name, department, designation, joinedDate, role, status, password, phone: "9876543210" };
   validateAccountBody(input);
   const result = await createUser(input, superAdmin, { ...models, audit: async () => {} });
   assert.equal(result.phone, input.phone);
   assert.equal(models.employees[0].phone, input.phone);
-  assert.throws(() => validateAccountBody({ ...input, phone: "call me" }), { code: "INVALID_PHONE" });
+  for (const phone of ["", "123456789", "12345678901", "12345abcde", "+91 9876543210"]) assert.throws(() => validateAccountBody({ ...input, phone }), { code: phone ? "INVALID_PHONE" : "REQUIRED_FIELD" });
+  assert.throws(() => validateAccountBody({ ...input, department: " " }), { code: "REQUIRED_FIELD" });
 });
 
 test("Staff account creation assigns the next unused EMP identifier", async () => {
@@ -121,16 +123,18 @@ test("duplicate identifiers are rejected and role permission payloads are valida
   const reservation = await reserveAccountIdentity("admin", input.name, models);
   await createUser({ ...input, reservation }, superAdmin, { ...models, audit: async () => {} });
   await assert.rejects(createUser({ ...input, reservation }, superAdmin, { ...models, audit: async () => {} }), error => error.code === "IDENTITY_RESERVATION_STALE");
-  assert.throws(() => validateAccountBody({ name: "Valid Name", role: "admin", password: "ValidAccountPass2026!", permissions: { madeUpPage: true } }), error => error.code === "INVALID_PERMISSIONS");
+  const validAdminBody = { name: "Valid Admin", role: "admin", password: "ValidAccountPass2026!", department: "Operations", designation: "Coordinator", phone: "9876543210" };
+  const validStaffBody = { ...validAdminBody, name: "Valid Staff", role: "staff", joinedDate: "2026-02-01" };
+  assert.throws(() => validateAccountBody({ ...validAdminBody, permissions: { madeUpPage: true } }), error => error.code === "INVALID_PERMISSIONS");
   assert.throws(() => validateAccountBody({ ...account("admin", "no-id"), employeeId: "" }), error => error.code === "INVALID_FIELD");
   assert.throws(() => validateAccountBody({ ...account("staff", "generated"), employeeId: "" }), error => error.code === "INVALID_FIELD");
   assert.throws(() => validateAccountBody({ name: "Valid Staff", role: "staff", password: "ValidAccountPass2026!" }), error => error.code === "REQUIRED_FIELD");
-  assert.throws(() => validateAccountBody({ name: "Valid Staff", role: "staff", password: "ValidAccountPass2026!", joinedDate: "2026-02-30" }), error => error.code === "INVALID_DATE");
+  assert.throws(() => validateAccountBody({ ...validStaffBody, joinedDate: "2026-02-30" }), error => error.code === "INVALID_DATE");
   await assert.rejects(createUser({ ...account("staff", "missing-date"), joinedDate: "" }, superAdmin, { ...fakeModels(), audit: async () => {} }), error => error.code === "REQUIRED_FIELD");
-  assert.equal(validateAccountBody({ name: "Valid Name", role: "admin", password: "ValidAccountPass2026!", permissions: { "user-access": true } }).role, "admin");
-  assert.throws(() => validateAccountBody({ name: "Valid Staff", role: "staff", password: "ValidAccountPass2026!", joinedDate: "2026-02-01", permissions: { reports: true } }), error => error.code === "INVALID_PERMISSIONS");
+  assert.equal(validateAccountBody({ ...validAdminBody, permissions: { "user-access": true } }).role, "admin");
+  assert.throws(() => validateAccountBody({ ...validStaffBody, permissions: { reports: true } }), error => error.code === "INVALID_PERMISSIONS");
   assert.throws(() => validateAccountBody({ ...account("admin", "extra"), id: "" }), error => error.code === "INVALID_FIELD");
-  assert.throws(() => validateAccountBody({ name: "Valid Name", role: "admin", password: "ValidAccountPass2026!", confirmPassword: "ValidAccountPass2026!" }), error => error.code === "INVALID_FIELD");
+  assert.throws(() => validateAccountBody({ ...account("admin", "confirmation"), confirmPassword: "ValidAccountPass2026!" }), error => error.code === "INVALID_FIELD");
 });
 
 test("portal role matrix keeps Admin and Staff authentication separate", () => {

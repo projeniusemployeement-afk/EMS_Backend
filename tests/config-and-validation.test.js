@@ -46,7 +46,7 @@ test("password strength and permission checks are server side", () => {
 });
 
 test("account validation accepts only Admin and Staff, with a strong initial password", () => {
-  const valid = { name: "Casey Doe", role: "staff", password: "StrongPass2026!", joinedDate: "2026-01-15" };
+  const valid = { name: "Casey Doe", role: "staff", password: "StrongPass2026!", department: "Engineering", designation: "Developer", phone: "9876543210", joinedDate: "2026-01-15" };
   assert.equal(validateAccountBody(valid), valid);
   assert.throws(() => validateAccountBody({ ...valid, role: "super_admin" }), /Only Admin and Staff/);
   assert.throws(() => validateAccountBody({ ...valid, password: "weak" }), /Password must be/);

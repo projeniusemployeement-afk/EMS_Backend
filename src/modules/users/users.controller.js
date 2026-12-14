@@ -44,8 +44,8 @@ export const updateEmployee = asyncHandler(async (request, response) => {
   if ("status" in body) employee.status = enumField(body.status, "status", ["Active", "On leave", "Inactive"]);
   if ("joinedDate" in body) employee.joinedDate = body.joinedDate ? dateField(body.joinedDate, "joined date") : "";
   if ("phone" in body) {
-    employee.phone = optionalString(body.phone, "phone", 40);
-    if (employee.phone && !/^(?=(?:\D*\d){7,20}\D*$)[+0-9().\s-]+$/.test(employee.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid phone number with 7 to 20 digits.");
+    employee.phone = optionalString(body.phone, "phone", 10);
+    if (!/^\d{10}$/.test(employee.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number.");
   }
   if (employee.isModified("loginId") && (await Employee.exists({ _id: { $ne: employee._id }, loginId: employee.loginId }) || await User.exists({ loginId: employee.loginId, _id: { $ne: employee.userId } }))) throw new HttpError(409, "DUPLICATE_LOGIN", "That login ID is already in use.");
   await employee.save();
@@ -117,7 +117,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
   if ("department" in input) user.department = text(input.department, "department", { max: 100 });
   if ("designation" in input) user.designation = text(input.designation, "designation", { max: 120 });
   if ("joinedDate" in input) user.joinedDate = input.joinedDate ? dateField(input.joinedDate, "date of joining") : "";
-  if ("phone" in input) user.phone = optionalString(input.phone, "phone", 40);
+  if ("phone" in input) { user.phone = optionalString(input.phone, "phone", 10); if (!/^\d{10}$/.test(user.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number."); }
   const previousRole = user.role;
   if ("role" in input) {
     if (request.user.role !== "super_admin") throw new HttpError(403, "SUPER_ADMIN_REQUIRED", "Only the Super Admin can change account roles.");
@@ -128,7 +128,6 @@ export const updateAccount = asyncHandler(async (request, response) => {
       user.sessionVersion += 1;
     }
   }
-  if (user.phone && !/^(?=(?:\D*\d){7,20}\D*$)[+0-9().\s-]+$/.test(user.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid phone number with 7 to 20 digits.");
   if ("email" in input && await User.exists({ _id: { $ne: user._id }, email: user.email })) throw new HttpError(409, "EMAIL_IN_USE", "That work email is already assigned to another account.");
   let previousEmployee = null;
   if (user.role === "staff" || previousRole === "staff") {
