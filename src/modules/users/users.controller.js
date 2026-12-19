@@ -67,12 +67,13 @@ export const listAccounts = asyncHandler(async (request, response) => {
   const filter = {};
   if (roleCriteria.length) filter.$and = roleCriteria.map(role => ({ role }));
   if (request.query.status) filter.status = enumField(request.query.status, "status", ["active", "inactive"]);
+  if (request.query.department) filter.department = text(request.query.department, "department", { max: 100 });
   if (request.query.q) {
     const search = new RegExp(escapeRegex(text(request.query.q, "search", { max: 80 })), "i");
     filter.$or = [{ name: search }, { email: search }, { employeeId: search }];
   }
-  const [users, total] = await Promise.all([User.find(filter).sort({ name: 1 }).skip(skip).limit(limit), User.countDocuments(filter)]);
-  response.json({ data: users.map(publicUser), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  const [users, total, departmentRows] = await Promise.all([User.find(filter).sort({ name: 1 }).skip(skip).limit(limit), User.countDocuments(filter), User.distinct("department", roleCriteria.length ? { $or: roleCriteria.map(role => ({ role })) } : {})]);
+  response.json({ data: users.map(publicUser), departments: departmentRows.filter(value => typeof value === "string" && value.trim()).sort((a, b) => a.localeCompare(b)), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 });
 
 export const listAccountActivity = asyncHandler(async (request, response) => {
