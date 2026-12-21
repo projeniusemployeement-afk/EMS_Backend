@@ -1,0 +1,16 @@
+import { Router } from "express";
+import multer from "multer";
+import { requireAuth, requirePermission, requireRoles } from "../../shared/middleware/authentication.js";
+import { HttpError } from "../../shared/errors/AppError.js";
+import { adminGet, adminList, adminUpdate, attachment, contact, mine, staffCreate, staffGet } from "./support.controller.js";
+const router = Router(); router.use(requireAuth);
+const screenshot = (req, res, next) => multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 }, fileFilter: (_req, file, done) => ["image/jpeg", "image/png", "image/webp"].includes(file.mimetype) ? done(null, true) : done(new HttpError(400, "INVALID_SUPPORT_ATTACHMENT", "Choose a JPEG, PNG, or WebP screenshot.")) }).single("screenshot")(req, res, next);
+router.get("/contact", requireRoles("staff"), contact);
+router.get("/mine", requireRoles("staff"), mine);
+router.post("/", requireRoles("staff"), screenshot, (req, res, next) => staffCreate(req.app.locals.photoStorage)(req, res, next));
+router.get("/:id/attachment", requireRoles("staff", "admin", "super_admin"), (req, res, next) => req.user.role === "staff" ? next() : requirePermission("support-requests")(req, res, next), (req, res, next) => attachment(req.app.locals.photoStorage)(req, res, next));
+router.get("/admin", requireRoles("admin", "super_admin"), requirePermission("support-requests"), adminList);
+router.get("/admin/:id", requireRoles("admin", "super_admin"), requirePermission("support-requests"), adminGet);
+router.patch("/admin/:id", requireRoles("admin", "super_admin"), requirePermission("support-requests"), adminUpdate);
+router.get("/:id", requireRoles("staff"), staffGet);
+export default router;

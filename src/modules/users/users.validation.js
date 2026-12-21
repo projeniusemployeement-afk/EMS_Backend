@@ -2,7 +2,7 @@ import { HttpError } from "../../shared/errors/AppError.js";
 import { dateField } from "../../shared/utils/validators.js";
 
 const accountFields = new Set(["name", "role", "department", "designation", "joinedDate", "phone", "status", "permissions", "password", "reservation"]);
-const permissionIds = new Set(["dashboard", "employees", "attendance", "leave", "calendar", "notifications", "reports", "work-reports", "profile", "settings", "user-access"]);
+const permissionIds = new Set(["dashboard", "employees", "attendance", "leave", "calendar", "notifications", "reports", "work-reports", "profile", "settings", "user-access", "support-requests"]);
 const passwordIsStrong = value => typeof value === "string" && value.length >= 12 && value.length <= 128 && /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value) && /[^A-Za-z0-9]/.test(value);
 
 export function validateAccountBody(body = {}) {

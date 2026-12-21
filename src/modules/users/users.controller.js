@@ -33,7 +33,7 @@ export const updateEmployee = asyncHandler(async (request, response) => {
   const employee = await Employee.findById(request.params.id);
   if (!employee) throw new HttpError(404, "EMPLOYEE_NOT_FOUND", "Employee record not found.");
   const body = request.body || {};
-  const allowed = ["employeeId", "loginId", "name", "email", "department", "designation", "status", "joinedDate", "phone"];
+  const allowed = ["employeeId", "loginId", "name", "email", "department", "designation", "status", "joinedDate", "phone", "workLocation"];
   if (Object.keys(body).some(key => !allowed.includes(key))) throw new HttpError(400, "INVALID_FIELD", "Protected or unknown employee fields cannot be changed.");
   if ("employeeId" in body) employee.employeeId = identifier(body.employeeId, "employee ID");
   if ("loginId" in body) employee.loginId = identifier(body.loginId, "login ID");
@@ -47,9 +47,10 @@ export const updateEmployee = asyncHandler(async (request, response) => {
     employee.phone = optionalString(body.phone, "phone", 10);
     if (!/^\d{10}$/.test(employee.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number.");
   }
+  if ("workLocation" in body) employee.workLocation = optionalString(body.workLocation, "work location", 120);
   if (employee.isModified("loginId") && (await Employee.exists({ _id: { $ne: employee._id }, loginId: employee.loginId }) || await User.exists({ loginId: employee.loginId, _id: { $ne: employee.userId } }))) throw new HttpError(409, "DUPLICATE_LOGIN", "That login ID is already in use.");
   await employee.save();
-  if (employee.userId) await User.updateOne({ _id: employee.userId }, { $set: { employeeId: employee.employeeId, loginId: employee.loginId, name: employee.name, email: employee.email, phone: employee.phone || "", department: employee.department, designation: employee.designation, joinedDate: employee.joinedDate || "", status: employee.status === "Inactive" ? "inactive" : "active" } });
+  if (employee.userId) await User.updateOne({ _id: employee.userId }, { $set: { employeeId: employee.employeeId, loginId: employee.loginId, name: employee.name, email: employee.email, phone: employee.phone || "", workLocation: employee.workLocation || "", department: employee.department, designation: employee.designation, joinedDate: employee.joinedDate || "", status: employee.status === "Inactive" ? "inactive" : "active" } });
   await writeAudit(request.user._id, "employee.updated", "Employee", employee._id, { employeeId: employee.employeeId });
   response.json({ data: employee });
 });
@@ -111,7 +112,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
   if (user.role === "super_admin") throw new HttpError(400, "PROTECTED_ACCOUNT", "Super Admin account metadata cannot be edited here.");
   if (request.user.role === "admin" && (request.user.permissions?.["user-access"] !== true || user.role !== "staff")) throw new HttpError(403, "ACCOUNT_UPDATE_FORBIDDEN", "Admins with User Access permission may edit Staff accounts only.");
   const input = request.body || {};
-  const allowed = ["name", "email", "department", "designation", "joinedDate", "phone", "role"];
+  const allowed = ["name", "email", "department", "designation", "joinedDate", "phone", "workLocation", "role"];
   if (Object.keys(input).some(key => !allowed.includes(key))) throw new HttpError(400, "INVALID_FIELD", "Unknown or protected account fields were submitted.");
   if ("name" in input) user.name = text(input.name, "full name", { max: 120 });
   if ("email" in input) user.email = validEmail(input.email);
@@ -119,6 +120,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
   if ("designation" in input) user.designation = text(input.designation, "designation", { max: 120 });
   if ("joinedDate" in input) user.joinedDate = input.joinedDate ? dateField(input.joinedDate, "date of joining") : "";
   if ("phone" in input) { user.phone = optionalString(input.phone, "phone", 10); if (!/^\d{10}$/.test(user.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number."); }
+  if ("workLocation" in input) user.workLocation = optionalString(input.workLocation, "work location", 120);
   const previousRole = user.role;
   if ("role" in input) {
     if (request.user.role !== "super_admin") throw new HttpError(403, "SUPER_ADMIN_REQUIRED", "Only the Super Admin can change account roles.");
@@ -139,7 +141,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
     try {
       await Employee.findOneAndUpdate(
         { userId: user._id },
-        { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate: user.joinedDate || "", phone: user.phone || "", status: previousEmployee?.status === "On leave" ? "On leave" : user.status === "active" ? "Active" : "Inactive" }, $setOnInsert: { employeeId: user.employeeId, loginId: user.loginId, userId: user._id } },
+        { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, joinedDate: user.joinedDate || "", phone: user.phone || "", workLocation: user.workLocation || "", status: previousEmployee?.status === "On leave" ? "On leave" : user.status === "active" ? "Active" : "Inactive" }, $setOnInsert: { employeeId: user.employeeId, loginId: user.loginId, userId: user._id } },
         { upsert: true, new: true, runValidators: true }
       );
     } catch (error) {
@@ -248,14 +250,15 @@ export const removeOwnProfilePhoto = storage => asyncHandler(async (request, res
 
 export const updateOwnProfile = asyncHandler(async (request, response) => {
   const input = request.body || {};
-  if (Object.keys(input).some(key => !["name", "email", "department", "designation"].includes(key))) throw new HttpError(400, "INVALID_FIELD", "Role, permissions and account identifiers cannot be edited here.");
+  if (Object.keys(input).some(key => !["name", "email", "department", "designation", "workLocation"].includes(key))) throw new HttpError(400, "INVALID_FIELD", "Role, permissions and account identifiers cannot be edited here.");
   const user = await User.findById(request.user._id);
   if ("name" in input) user.name = text(input.name, "full name", { max: 120 });
   if ("email" in input) user.email = validEmail(input.email);
   if ("department" in input) user.department = optionalString(input.department, "department", 100);
   if ("designation" in input) user.designation = optionalString(input.designation, "designation", 120);
+  if ("workLocation" in input) user.workLocation = optionalString(input.workLocation, "work location", 120);
   await user.save();
-  await Employee.updateOne({ userId: user._id }, { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation } });
+  await Employee.updateOne({ userId: user._id }, { $set: { name: user.name, email: user.email, department: user.department, designation: user.designation, workLocation: user.workLocation || "" } });
   await writeAudit(user._id, "profile.updated", "User", user._id);
   response.json({ data: { user: publicUser(user) } });
 });

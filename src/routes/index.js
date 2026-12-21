@@ -11,12 +11,13 @@ import reportRoutes from "../modules/reports/reports.routes.js";
 import settingsRoutes from "../modules/settings/settings.routes.js";
 import dashboardRoutes from "../modules/dashboard/dashboard.routes.js";
 import workReportRoutes from "../modules/work-reports/workReports.routes.js";
+import supportRoutes from "../modules/support/support.routes.js";
 
 const routeModules = [
   ["/auth", authRoutes], ["/users", userRoutes], ["/users/employees", employeeRoutes], ["/attendance", attendanceRoutes],
   ["/leaves", leaveRoutes], ["/calendar", calendarRoutes],
   ["/notifications", notificationRoutes], ["/reports", reportRoutes], ["/settings", settingsRoutes],
-  ["/dashboard", dashboardRoutes], ["/work-reports", workReportRoutes]
+  ["/dashboard", dashboardRoutes], ["/work-reports", workReportRoutes], ["/support", supportRoutes]
 ];
 
 export function createApiRouter() {

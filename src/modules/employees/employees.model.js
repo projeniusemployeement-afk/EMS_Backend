@@ -10,7 +10,8 @@ const EmployeeSchema = new mongoose.Schema({
   designation: { type: String, default: "", trim: true, maxlength: 120 },
   status: { type: String, enum: ["Active", "On leave", "Inactive"], default: "Active" },
   joinedDate: { type: String, default: "", match: /^(|\d{4}-\d{2}-\d{2})$/ },
-  phone: { type: String, default: "", maxlength: 40 }
+  phone: { type: String, default: "", maxlength: 40 },
+  workLocation: { type: String, default: "", trim: true, maxlength: 120 }
 }, { timestamps: true, strict: "throw", collection: "employees" });
 EmployeeSchema.index({ department: 1, status: 1, name: 1 });
 export default mongoose.model("Employee", EmployeeSchema, "employees");

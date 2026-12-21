@@ -19,7 +19,7 @@ async function withServer(t, callback) {
 test("central API registry retains all frontend route prefixes", () => {
   assert.deepEqual(API_ROUTE_PREFIXES, [
     "/api/auth", "/api/users", "/api/users/employees", "/api/attendance", "/api/leaves",
-    "/api/calendar", "/api/notifications", "/api/reports", "/api/settings", "/api/dashboard", "/api/work-reports"
+    "/api/calendar", "/api/notifications", "/api/reports", "/api/settings", "/api/dashboard", "/api/work-reports", "/api/support"
   ]);
 });
 

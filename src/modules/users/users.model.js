@@ -1,12 +1,13 @@
 import mongoose from "mongoose";
 
-const pageIds = ["dashboard", "employees", "attendance", "leave", "calendar", "notifications", "reports", "work-reports", "profile", "settings", "user-access"];
+const pageIds = ["dashboard", "employees", "attendance", "leave", "calendar", "notifications", "reports", "work-reports", "profile", "settings", "user-access", "support-requests"];
 const UserSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   loginId: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 80 },
   employeeId: { type: String, unique: true, sparse: true, trim: true, maxlength: 80 },
   email: { type: String, lowercase: true, trim: true, maxlength: 254 },
   phone: { type: String, default: "", trim: true, maxlength: 40 },
+  workLocation: { type: String, default: "", trim: true, maxlength: 120 },
   profilePhotoStorageKey: { type: String, default: "", maxlength: 240 },
   role: { type: String, enum: ["super_admin", "admin", "staff"], required: true },
   department: { type: String, trim: true, maxlength: 100, default: "" },

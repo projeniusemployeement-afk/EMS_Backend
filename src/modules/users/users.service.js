@@ -8,7 +8,7 @@ import { notifyAdmins } from "../notifications/adminNotifications.service.js";
 
 const roles = ["admin", "staff"];
 const accountStatus = ["active", "inactive"];
-const pageIds = new Set(["dashboard", "employees", "attendance", "leave", "calendar", "notifications", "reports", "work-reports", "profile", "settings", "user-access"]);
+const pageIds = new Set(["dashboard", "employees", "attendance", "leave", "calendar", "notifications", "reports", "work-reports", "profile", "settings", "user-access", "support-requests"]);
 
 import AccountCounter from "./usersCounter.model.js";
 async function generateAccountId(role, UserModel, EmployeeModel, CounterModel = AccountCounter) {

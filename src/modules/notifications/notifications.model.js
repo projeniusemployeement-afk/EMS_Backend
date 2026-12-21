@@ -4,7 +4,7 @@ const NotificationSchema = new mongoose.Schema({
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   title: { type: String, required: true, trim: true, maxlength: 160 },
   body: { type: String, required: true, trim: true, maxlength: 2000 },
-  kind: { type: String, enum: ["leave", "calendar", "attendance", "employee", "work_suggestion", "system"], default: "system" },
+  kind: { type: String, enum: ["leave", "calendar", "attendance", "employee", "work_suggestion", "support", "system"], default: "system" },
   relatedEntityId: { type: mongoose.Schema.Types.ObjectId, default: null },
   relatedEntityType: { type: String, default: "", maxlength: 40 },
   actionUrl: { type: String, default: "", maxlength: 200 },
