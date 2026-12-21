@@ -11,12 +11,14 @@ const clean = (value, field, max) => {
   if (typeof value !== "string" || !value.trim() || value.trim().length > max) throw new HttpError(400, "INVALID_SUPPORT_FIELD", `${field} is required and must be ${max} characters or fewer.`);
   return value.trim();
 };
-const view = (ticket, employee = null) => ({ id: String(ticket._id), ticketId: ticket.ticketId, employeeId: String(ticket.employeeId?._id || ticket.employeeId), employeeName: employee?.name || ticket.employeeId?.name || "", employeeNumber: employee?.employeeId || ticket.employeeId?.employeeId || "", subject: ticket.subject, category: ticket.category, description: ticket.description, attachment: Boolean(ticket.attachmentStorageKey), attachmentUrl: ticket.attachmentStorageKey ? `/support/${ticket._id}/attachment` : "", status: ticket.status, replies: (ticket.replies || []).map(reply => ({ id: String(reply._id), authorName: reply.authorName, authorRole: reply.authorRole, message: reply.message, createdAt: reply.createdAt })), statusHistory: ticket.statusHistory || [], createdAt: ticket.createdAt, updatedAt: ticket.updatedAt });
+const view = (ticket, employee = null) => ({ id: String(ticket._id), ticketId: ticket.ticketId, employeeId: String(ticket.employeeId?._id || ticket.employeeId), employeeName: employee?.name || ticket.employeeId?.name || "", employeeNumber: employee?.employeeId || ticket.employeeId?.employeeId || "", subject: ticket.subject, category: ticket.category, customCategory: ticket.customCategory || "", categoryLabel: ticket.category === "Other" && ticket.customCategory ? `Other: ${ticket.customCategory}` : ticket.category, description: ticket.description, attachment: Boolean(ticket.attachmentStorageKey), attachmentUrl: ticket.attachmentStorageKey ? `/support/${ticket._id}/attachment` : "", status: ticket.status, replies: (ticket.replies || []).map(reply => ({ id: String(reply._id), authorName: reply.authorName, authorRole: reply.authorRole, message: reply.message, createdAt: reply.createdAt })), statusHistory: ticket.statusHistory || [], createdAt: ticket.createdAt, updatedAt: ticket.updatedAt });
 
 export async function createTicket(actor, body, attachment, { Ticket = SupportTicket, Counter = SupportTicketCounter, notify = notifyAdmins } = {}) {
   const subject = clean(body.subject, "Subject", 160);
   const description = clean(body.description, "Description", 5000);
   if (!categories.includes(body.category)) throw new HttpError(400, "INVALID_SUPPORT_CATEGORY", "Choose a valid support category.");
+  const customCategory = body.category === "Other" ? clean(body.customCategory, "Custom issue category", 100) : "";
+  if (body.category !== "Other" && body.customCategory) throw new HttpError(400, "INVALID_SUPPORT_CATEGORY", "A custom category is only accepted when Other is selected.");
   if (attachment && !["image/jpeg", "image/png", "image/webp"].includes(attachment.mimetype)) throw new HttpError(400, "INVALID_SUPPORT_ATTACHMENT", "Choose a JPEG, PNG, or WebP screenshot.");
   const year = new Date().getFullYear();
   let sequence;
@@ -25,7 +27,7 @@ export async function createTicket(actor, body, attachment, { Ticket = SupportTi
     catch (error) { if (error?.code !== 11000 || attempt === 2) throw error; }
   }
   const ticketId = `SUP-${year}-${String(sequence.sequence).padStart(5, "0")}`;
-  const ticket = await Ticket.create({ ticketId, employeeId: actor._id, subject, category: body.category, description, attachmentStorageKey: attachment?.storageKey || "", attachmentMimeType: attachment?.mimetype || "", statusHistory: [{ status: "Open", changedBy: actor._id, changedByName: actor.name }] });
+  const ticket = await Ticket.create({ ticketId, employeeId: actor._id, subject, category: body.category, customCategory, description, attachmentStorageKey: attachment?.storageKey || "", attachmentMimeType: attachment?.mimetype || "", statusHistory: [{ status: "Open", changedBy: actor._id, changedByName: actor.name }] });
   await notify({ permission: "support-requests", kind: "support", title: "New Support Request", body: `${actor.name} submitted ${ticket.ticketId}: ${subject}`, relatedEntityId: ticket._id, relatedEntityType: "SupportTicket", actionUrl: "/support-requests", dedupeKey: `support:${ticket._id}:created` });
   return view(ticket);
 }
@@ -79,5 +81,5 @@ export async function updateTicket(actor, ticketId, body, { Ticket = SupportTick
 
 export async function getSuperAdminContact({ UserModel = User } = {}) {
   const user = await UserModel.findOne({ role: "super_admin", status: "active" }).select("name email phone").lean();
-  return user ? { name: user.name, email: user.email || "", phone: user.phone || "" } : null;
+  return user ? { name: user.name, email: user.email || "", phone: /^\d{10}$/.test(String(user.phone || "").trim()) ? user.phone.trim() : "" } : null;
 }

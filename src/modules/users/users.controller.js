@@ -45,7 +45,7 @@ export const updateEmployee = asyncHandler(async (request, response) => {
   if ("joinedDate" in body) employee.joinedDate = body.joinedDate ? dateField(body.joinedDate, "joined date") : "";
   if ("phone" in body) {
     employee.phone = optionalString(body.phone, "phone", 10);
-    if (!/^\d{10}$/.test(employee.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number.");
+    if (employee.phone && !/^\d{10}$/.test(employee.phone)) throw new HttpError(400, "INVALID_PHONE", "Enter a valid 10-digit phone number or leave it blank.");
   }
   if ("workLocation" in body) employee.workLocation = optionalString(body.workLocation, "work location", 120);
   if (employee.isModified("loginId") && (await Employee.exists({ _id: { $ne: employee._id }, loginId: employee.loginId }) || await User.exists({ loginId: employee.loginId, _id: { $ne: employee.userId } }))) throw new HttpError(409, "DUPLICATE_LOGIN", "That login ID is already in use.");
@@ -159,7 +159,7 @@ export const updateAccount = asyncHandler(async (request, response) => {
     let rollbackFailed = false;
     if (user.role === "staff") {
       if (previousEmployee) {
-        const restoreFields = Object.fromEntries(["name", "email", "department", "designation", "joinedDate", "status"].map(key => [key, previousEmployee[key]]));
+        const restoreFields = Object.fromEntries(["name", "email", "department", "designation", "joinedDate", "phone", "workLocation", "status"].map(key => [key, previousEmployee[key]]));
         try { await Employee.updateOne({ userId: user._id }, { $set: restoreFields }); } catch { rollbackFailed = true; }
       } else {
         try { await Employee.deleteOne({ userId: user._id }); } catch { rollbackFailed = true; }

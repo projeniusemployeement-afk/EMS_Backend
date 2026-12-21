@@ -13,6 +13,7 @@ const SupportTicketSchema = new mongoose.Schema({
   employeeId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
   subject: { type: String, required: true, trim: true, maxlength: 160 },
   category: { type: String, required: true, enum: ["Attendance", "Leave Management", "Profile", "Login & Account Access", "Calendar", "Notifications", "Technical Issue", "Other"] },
+  customCategory: { type: String, default: "", trim: true, maxlength: 100 },
   description: { type: String, required: true, trim: true, maxlength: 5000 },
   attachmentStorageKey: { type: String, default: "", maxlength: 240 },
   attachmentMimeType: { type: String, default: "", enum: ["", "image/jpeg", "image/png", "image/webp"] },

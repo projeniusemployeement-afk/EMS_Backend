@@ -93,6 +93,17 @@ test("Staff creation requires and stores exactly 10 phone digits on the shared a
   assert.throws(() => validateAccountBody({ ...input, department: " " }), { code: "REQUIRED_FIELD" });
 });
 
+test("Staff work location is validated and synchronized across the User and Employee records", async () => {
+  const models = fakeModels();
+  const { name, department, designation, joinedDate, role, status, password, phone } = account("staff", "location");
+  const input = { name, department, designation, joinedDate, role, status, password, phone, workLocation: "Bengaluru Office" };
+  validateAccountBody(input);
+  const result = await createUser(input, superAdmin, { ...models, audit: async () => {} });
+  assert.equal(result.workLocation, "Bengaluru Office");
+  assert.equal(models.employees[0].workLocation, "Bengaluru Office");
+  assert.throws(() => validateAccountBody({ ...input, workLocation: "x".repeat(121) }), { code: "INVALID_FIELD" });
+});
+
 test("Staff account creation assigns the next unused EMP identifier", async () => {
   const models = fakeModels();
   models.users.push({ _id: "legacy-staff", role: "staff", employeeId: "emp-009" });

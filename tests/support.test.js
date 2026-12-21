@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTicket, getTicket, updateTicket } from "../src/modules/support/support.service.js";
+import { createTicket, getSuperAdminContact, getTicket, updateTicket } from "../src/modules/support/support.service.js";
 
 test("support requests receive server-generated yearly IDs and notify support admins", async () => {
   let allocated = false, saved, notice;
@@ -20,6 +20,19 @@ test("support ticket validation rejects empty content and unsupported categories
   await assert.rejects(createTicket({ _id: "staff" }, { subject: " ", category: "Other", description: "Issue" }, null, { Counter, Ticket: {} }), error => error.status === 400);
   await assert.rejects(createTicket({ _id: "staff" }, { subject: "Issue", category: "Made up", description: "Details" }, null, { Counter, Ticket: {} }), error => error.status === 400);
   assert.equal(calls, 0);
+});
+
+test("Other category requires and persists a custom label, and invalid Super Admin phones are withheld", async () => {
+  let ticketValue;
+  const Counter = { findOneAndUpdate: async () => ({ sequence: 4 }) };
+  const Ticket = { create: async value => { ticketValue = { ...value, _id: "0123456789abcdef01234567", replies: [], statusHistory: [] }; return ticketValue; } };
+  await assert.rejects(createTicket({ _id: "staff" }, { subject: "Question", category: "Other", description: "Details" }, null, { Counter, Ticket }), error => error.status === 400);
+  const created = await createTicket({ _id: "staff", name: "Staff" }, { subject: "Question", category: "Other", customCategory: "Payroll access", description: "Details" }, null, { Counter, Ticket });
+  assert.equal(ticketValue.customCategory, "Payroll access");
+  assert.equal(created.categoryLabel, "Other: Payroll access");
+  const contact = await getSuperAdminContact({ UserModel: { findOne: () => ({ select: () => ({ lean: async () => ({ name: "Super Admin", email: "admin@projenius.in", phone: "111" }) }) }) } });
+  assert.equal(contact.phone, "");
+  assert.equal(contact.email, "admin@projenius.in");
 });
 
 test("staff ticket lookup is owner-scoped and admin updates preserve replies and status history", async () => {
