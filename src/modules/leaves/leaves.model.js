@@ -8,6 +8,8 @@ const LeaveRequestSchema = new mongoose.Schema({
   days: { type: Number, required: true, min: 1, max: 366 },
   reason: { type: String, required: true, trim: true, maxlength: 2000 },
   duration: { type: String, enum: ["Full Day", "First Half", "Second Half"], default: "Full Day" },
+  startTime: { type: String, default: "", match: /^(?:|(?:0?[1-9]|1[0-2]):[0-5]\d\s(?:AM|PM))$/ },
+  endTime: { type: String, default: "", match: /^(?:|(?:0?[1-9]|1[0-2]):[0-5]\d\s(?:AM|PM))$/ },
   rejectionReason: { type: String, default: "", trim: true, maxlength: 1000 },
   status: { type: String, enum: ["Pending", "Approved", "Rejected", "Cancelled"], default: "Pending" },
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },

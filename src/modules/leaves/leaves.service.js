@@ -21,7 +21,7 @@ async function toDto(items) {
   ]);
   const index = new Map(employees.map(item => [String(item.userId), item]));
   const reviewerIndex = new Map([...reviewerUsers.map(item => [String(item._id), item.name]), ...reviewers.map(item => [String(item.userId), item.name])]);
-  return items.map(item => ({ id: String(item._id), employeeId: index.get(String(item.employeeId))?.employeeId || "", employeeName: index.get(String(item.employeeId))?.name || "Staff member", department: index.get(String(item.employeeId))?.department || "", type: item.type, startDate: item.startDate, endDate: item.endDate, days: item.days, duration: item.duration || "Full Day", reason: item.reason, rejectionReason: item.rejectionReason || "", status: item.status, reviewedBy: item.reviewedBy ? reviewerIndex.get(String(item.reviewedBy)) || "Administrator" : "", reviewedAt: item.reviewedAt || null, cancelledBy: item.cancelledBy || null, cancelledAt: item.cancelledAt || null, cancellationStatus: item.cancellationStatus || "None", cancellationReason: item.cancellationReason || "", cancellationRejectionReason: item.cancellationRejectionReason || "", cancellationReviewedBy: item.cancellationReviewedBy ? reviewerIndex.get(String(item.cancellationReviewedBy)) || "Administrator" : "", cancellationReviewedAt: item.cancellationReviewedAt || null, submittedAt: item.createdAt || null }));
+  return items.map(item => ({ id: String(item._id), employeeId: index.get(String(item.employeeId))?.employeeId || "", employeeName: index.get(String(item.employeeId))?.name || "Staff member", department: index.get(String(item.employeeId))?.department || "", type: item.type, startDate: item.startDate, endDate: item.endDate, days: item.days, duration: item.duration || "Full Day", startTime: item.startTime || "", endTime: item.endTime || "", reason: item.reason, rejectionReason: item.rejectionReason || "", status: item.status, reviewedBy: item.reviewedBy ? reviewerIndex.get(String(item.reviewedBy)) || "Administrator" : "", reviewedAt: item.reviewedAt || null, cancelledBy: item.cancelledBy || null, cancelledAt: item.cancelledAt || null, cancellationStatus: item.cancellationStatus || "None", cancellationReason: item.cancellationReason || "", cancellationRejectionReason: item.cancellationRejectionReason || "", cancellationReviewedBy: item.cancellationReviewedBy ? reviewerIndex.get(String(item.cancellationReviewedBy)) || "Administrator" : "", cancellationReviewedAt: item.cancellationReviewedAt || null, submittedAt: item.createdAt || null }));
 }
 
 export async function getLeaves(user, query) {
@@ -32,22 +32,35 @@ export async function getLeaves(user, query) {
   return { data: await toDto(items), pagination: { page, limit, total, pages: Math.ceil(total / limit) } };
 }
 
-export async function submitLeave(user, input) {
+export async function submitLeave(user, input, { LeaveModel = LeaveRequest, audit = writeAudit, notify = notifyAdmins, dto = toDto } = {}) {
   const type = text(input.type, "leave type", { max: 60 });
   const startDate = dateField(input.startDate, "start date");
   const endDate = dateField(input.endDate, "end date");
   if (endDate < startDate) throw new HttpError(400, "INVALID_RANGE", "End date must not be before start date.");
   const duration = enumField(input.duration || "Full Day", "duration", ["Full Day", "First Half", "Second Half"]);
+  const startTime = String(input.startTime || "").trim();
+  const endTime = String(input.endTime || "").trim();
+  if (type.toLowerCase() === "permission") {
+    const validTime = value => /^(?:0?[1-9]|1[0-2]):[0-5]\d\s(?:AM|PM)$/.test(value);
+    const toMinutes = value => { const [, hour, minute, period] = /^(\d{1,2}):([0-5]\d)\s(AM|PM)$/.exec(value) || []; return hour ? (Number(hour) % 12 + (period === "PM" ? 12 : 0)) * 60 + Number(minute) : -1; };
+    if (startDate !== endDate) throw new HttpError(400, "INVALID_PERMISSION_RANGE", "Permission must be requested for a single date.");
+    if (!validTime(startTime) || !validTime(endTime) || toMinutes(endTime) <= toMinutes(startTime)) throw new HttpError(400, "INVALID_PERMISSION_TIME", "Permission end time must be later than its start time.");
+  } else if (startTime || endTime) throw new HttpError(400, "UNEXPECTED_PERMISSION_TIME", "Start and end times are only valid for permission requests.");
   if (duration !== "Full Day" && startDate !== endDate) throw new HttpError(400, "INVALID_HALF_DAY_RANGE", "Half-day leave must be requested for a single date.");
-  const overlap = await LeaveRequest.findOne({ employeeId: user._id, status: { $in: ["Pending", "Approved"] }, startDate: { $lte: endDate }, endDate: { $gte: startDate } }).lean();
-  if (overlap) {
+  const overlaps = await LeaveModel.find({ employeeId: user._id, status: { $in: ["Pending", "Approved"] }, startDate: { $lte: endDate }, endDate: { $gte: startDate } }).lean();
+  const toMinutes = value => { const [, hour, minute, period] = /^(\d{1,2}):([0-5]\d)\s(AM|PM)$/.exec(String(value || "")) || []; return hour ? (Number(hour) % 12 + (period === "PM" ? 12 : 0)) * 60 + Number(minute) : -1; };
+  for (const overlap of overlaps) {
+    const sameDayPermissionWindows = type.toLowerCase() === "permission" && String(overlap.type).toLowerCase() === "permission" && startDate === endDate && overlap.startDate === startDate && overlap.endDate === endDate;
+    if (sameDayPermissionWindows && toMinutes(startTime) >= toMinutes(overlap.endTime)) continue;
+    if (sameDayPermissionWindows && toMinutes(endTime) <= toMinutes(overlap.startTime)) continue;
     const sameDayHalves = startDate === endDate && overlap.startDate === startDate && overlap.endDate === endDate && duration !== "Full Day" && (overlap.duration === "First Half" || overlap.duration === "Second Half") && duration !== overlap.duration;
     if (!sameDayHalves) throw new HttpError(409, "LEAVE_OVERLAP", `These dates overlap an existing ${overlap.status.toLowerCase()} leave request (${overlap.startDate} to ${overlap.endDate}).`);
   }
-  const leave = await LeaveRequest.create({ employeeId: user._id, type, startDate, endDate, duration, days: dayCount(startDate, endDate) * (duration === "Full Day" ? 1 : 0.5), reason: text(input.reason, "reason", { max: 2000 }), status: "Pending", createdAt: new Date() });
-  await writeAudit(user._id, "leave.submitted", "LeaveRequest", leave._id);
-  await notifyAdmins({ kind: "leave", title: "New Leave Request", body: `${(await toDto([leave]))[0].employeeName} submitted a ${type.toLowerCase()} leave request for ${startDate} to ${endDate}.`, relatedEntityId: leave._id, relatedEntityType: "LeaveRequest", actionUrl: "/leave", dedupeKey: `leave:${leave._id}:submitted` });
-  return (await toDto([leave]))[0];
+  const leave = await LeaveModel.create({ employeeId: user._id, type, startDate, endDate, duration, startTime, endTime, days: type.toLowerCase() === "permission" ? 1 : dayCount(startDate, endDate) * (duration === "Full Day" ? 1 : 0.5), reason: text(input.reason, "reason", { max: 2000 }), status: "Pending", createdAt: new Date() });
+  await audit(user._id, "leave.submitted", "LeaveRequest", leave._id);
+  const result = (await dto([leave]))[0];
+  await notify({ kind: "leave", title: "New Leave Request", body: `${result.employeeName} submitted a ${type.toLowerCase()} leave request for ${startDate} to ${endDate}${startTime && endTime ? ` (${startTime}–${endTime})` : ""}.`, relatedEntityId: leave._id, relatedEntityType: "LeaveRequest", actionUrl: "/leave", dedupeKey: `leave:${leave._id}:submitted` });
+  return result;
 }
 
 export async function reviewLeave(user, leaveId, input, { LeaveModel = LeaveRequest, NotificationModel = Notification, audit = writeAudit, dto = toDto } = {}) {

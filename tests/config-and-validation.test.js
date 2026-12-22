@@ -97,10 +97,12 @@ test("attendance range validation checks date format and ordering", () => {
   assert.doesNotThrow(() => validateAttendanceRange({ from: "2026-10-01", to: "2026-10-30" }));
 });
 
-test("attendance-photo access guards reject Staff and admins without attendance permission", () => {
+test("attendance-photo access guards allow authenticated Staff and require attendance permission for admins", () => {
   let roleError;
-  requireRoles("admin", "super_admin")({ user: { role: "staff" } }, {}, error => { roleError = error; });
-  assert.equal(roleError.status, 403);
+  let roleAllowed = false;
+  requireRoles("staff", "admin", "super_admin")({ user: { role: "staff" } }, {}, error => { roleError = error; roleAllowed = !error; });
+  assert.equal(roleError, undefined);
+  assert.equal(roleAllowed, true);
   let permissionError;
   requirePermission("attendance")({ user: { role: "admin", permissions: { attendance: false } } }, {}, error => { permissionError = error; });
   assert.equal(permissionError.status, 403);

@@ -5,6 +5,7 @@ import { Readable, Writable } from "node:stream";
 import sharp from "sharp";
 import { optimizeAttendancePhoto } from "../src/modules/attendance/photoProcessor.js";
 import { createPhotoStorage, persistPhotoRecord } from "../src/modules/attendance/photoStorage.js";
+import { getAttendancePhoto } from "../src/modules/attendance/attendance.controller.js";
 
 test("attendance photo is re-encoded as bounded WebP and source metadata is removed", async t => {
   const input = await sharp({ create: { width: 1600, height: 900, channels: 3, background: { r: 25, g: 80, b: 160 } } })
@@ -115,4 +116,23 @@ test("a failed attendance or profile record write deletes its newly uploaded Gri
   const fileId = await storage.put(Buffer.from("photo"), "image/webp");
   await assert.rejects(persistPhotoRecord(storage, fileId, async () => { throw new Error("database write failed"); }), /database write failed/);
   assert.equal(bucket.files.has(fileId), false);
+});
+
+test("Staff can retrieve only their own stored attendance photo", async () => {
+  const attendanceId = "0123456789abcdef01234567";
+  const ownerId = "1123456789abcdef01234567";
+  const record = { employeeId: ownerId, photoStorageKey: "2123456789abcdef01234567", photoMimeType: "image/webp" };
+  const AttendanceModel = { findById: () => ({ select: () => ({ lean: async () => record }) }) };
+  const storage = { get: async () => Buffer.from("stored-image") };
+  let denied;
+  await getAttendancePhoto(storage, AttendanceModel)({ params: { attendanceId }, user: { _id: "3123456789abcdef01234567", role: "staff" } }, {}, error => { denied = error; });
+  assert.equal(denied.status, 403);
+  let body;
+  const headers = {};
+  const response = { set: value => Object.assign(headers, value), status: () => response, send: value => { body = value; } };
+  let failure;
+  await getAttendancePhoto(storage, AttendanceModel)({ params: { attendanceId }, user: { _id: ownerId, role: "staff" } }, response, error => { failure = error; });
+  assert.equal(failure, undefined);
+  assert.deepEqual(body, Buffer.from("stored-image"));
+  assert.equal(headers["Cache-Control"], "private, no-store");
 });

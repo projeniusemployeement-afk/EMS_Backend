@@ -410,11 +410,12 @@ export const checkIn = (photoStorage, timeZone, geocoderConfig = {}) => asyncHan
   }
 });
 
-export const getAttendancePhoto = photoStorage => asyncHandler(async (request, response) => {
+export const getAttendancePhoto = (photoStorage, AttendanceModel = Attendance) => asyncHandler(async (request, response) => {
   const { attendanceId } = request.params;
   if (!/^[\da-f]{24}$/i.test(attendanceId) || !mongoose.Types.ObjectId.isValid(attendanceId)) throw new HttpError(400, "INVALID_ATTENDANCE_ID", "The attendance record ID is invalid.");
-  const record = await Attendance.findById(attendanceId).select("photoStorageKey photoMimeType").lean();
+  const record = await AttendanceModel.findById(attendanceId).select("employeeId photoStorageKey photoMimeType").lean();
   if (!record) throw new HttpError(404, "ATTENDANCE_NOT_FOUND", "The attendance record could not be found.");
+  if (request.user.role === "staff" && String(record.employeeId) !== String(request.user._id)) throw new HttpError(403, "PHOTO_FORBIDDEN", "You can only view your own attendance photo.");
   if (!record.photoStorageKey) throw new HttpError(404, "PHOTO_NOT_FOUND", "No check-in photo is attached to this attendance record.");
   let image;
   try {

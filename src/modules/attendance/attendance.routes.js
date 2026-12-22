@@ -18,7 +18,7 @@ router.get("/working-days", readMonthlyWorkingDaysRange);
 router.get("/working-days/:month", readMonthlyWorkingDays);
 router.put("/working-days/:month", requireRoles("admin", "super_admin"), requirePermission("settings"), writeMonthlyWorkingDays);
 router.post("/check-in", requireRoles("staff"), photoUpload, (request, response, next) => checkIn(request.app.locals.photoStorage, request.app.locals.timeZone, request.app.locals.reverseGeocoderConfig)(request, response, next));
-router.get("/:attendanceId/photo", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => getAttendancePhoto(request.app.locals.photoStorage)(request, response, next));
+router.get("/:attendanceId/photo", requireRoles("staff", "admin", "super_admin"), (request, response, next) => request.user.role === "staff" ? getAttendancePhoto(request.app.locals.photoStorage)(request, response, next) : requirePermission("attendance")(request, response, () => getAttendancePhoto(request.app.locals.photoStorage)(request, response, next)));
 router.post("/check-out", requireRoles("staff"), (request, response, next) => checkOut(request.app.locals.timeZone)(request, response, next));
 router.get("/organization", requireRoles("admin", "super_admin"), requirePermission("attendance"), listOrganizationAttendance);
 router.post("/manual-corrections", requireRoles("admin", "super_admin"), requirePermission("attendance"), (request, response, next) => createManualAttendance(request.app.locals.timeZone)(request, response, next));
