@@ -131,10 +131,12 @@ export const updateAccount = asyncHandler(async (request, response) => {
       user.sessionVersion += 1;
     }
   }
-  if ("email" in input && await User.exists({ _id: { $ne: user._id }, email: user.email })) throw new HttpError(409, "EMAIL_IN_USE", "That work email is already assigned to another account.");
-  let previousEmployee = null;
+  const [emailInUse, previousEmployee] = await Promise.all([
+    "email" in input ? User.exists({ _id: { $ne: user._id }, email: user.email }) : Promise.resolve(false),
+    user.role === "staff" || previousRole === "staff" ? Employee.findOne({ userId: user._id }).lean() : Promise.resolve(null)
+  ]);
+  if (emailInUse) throw new HttpError(409, "EMAIL_IN_USE", "That work email is already assigned to another account.");
   if (user.role === "staff" || previousRole === "staff") {
-    previousEmployee = await Employee.findOne({ userId: user._id }).lean();
     if (previousRole === "staff" && user.role !== "staff") {
       await Employee.deleteOne({ userId: user._id });
     } else {

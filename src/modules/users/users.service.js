@@ -69,7 +69,11 @@ export async function createUser(input, actor, { UserModel = User, EmployeeModel
   const employeeId = identity.employeeId;
   const email = makeWorkEmail(name, employeeId);
   if (email !== identity.email) throw new HttpError(409, "IDENTITY_RESERVATION_STALE", "The name or role changed after the account ID was reserved. Review the generated details and try again.");
-  if (await UserModel.exists({ employeeId: new RegExp(`^${employeeId}$`, "i") }) || await UserModel.exists({ email })) throw new HttpError(409, "IDENTITY_RESERVATION_STALE", "This account ID reservation is no longer available. Review the generated details and try again.");
+  const [employeeIdExists, emailExists] = await Promise.all([
+    UserModel.exists({ employeeId: new RegExp(`^${employeeId}$`, "i") }),
+    UserModel.exists({ email })
+  ]);
+  if (employeeIdExists || emailExists) throw new HttpError(409, "IDENTITY_RESERVATION_STALE", "This account ID reservation is no longer available. Review the generated details and try again.");
   const loginId = employeeId.toLowerCase(); // compatibility alias for legacy database index and clients
   const permissions = role === "admin" ? normalizePermissions(input.permissions) : {};
   let user;
